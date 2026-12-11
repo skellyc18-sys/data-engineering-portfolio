@@ -1,0 +1,58 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Mercado Pago - Sandbox</title>
+    <script src="https://sdk.mercadopago.com/js/v2"></script>
+</head>
+
+<body>
+    <h1>Test Card Token Generator</h1>
+    <p>Sandbox only. Use test cards.</p>
+
+    <label>Test Public Key:</label>
+    <input id="public-key" type="text">
+    <button onclick="initialize()">Initialize</button>
+
+    <div id="cardPaymentBrick_container"></div>
+
+    <h3>Card Token</h3>
+    <textarea id="result" rows="4" cols="60" readonly></textarea>
+
+    <script>
+        async function initialize() {
+            const publicKey =
+                document.getElementById("public-key").value;
+
+            const mp = new MercadoPago(publicKey, {
+                locale: "es-MX"
+            });
+
+            const bricksBuilder = mp.bricks();
+
+            await bricksBuilder.create(
+                "cardPayment",
+                "cardPaymentBrick_container",
+                {
+                    initialization: {
+                        amount: 1000
+                    },
+                    callbacks: {
+                        onReady: () => {
+                            console.log("Form ready");
+                        },
+                        onSubmit: async (formData) => {
+                            document.getElementById("result").value =
+                                formData.token;
+                        },
+                        onError: (error) => {
+                            console.error(error);
+                        }
+                    }
+                }
+            );
+        }
+    </script>
+</body>
+</html>
