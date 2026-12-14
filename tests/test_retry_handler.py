@@ -58,6 +58,100 @@ class TestRetryHandler(unittest.TestCase):
     def test_08_retry_then_permanent_error(self):
         self.check_scenario([make_response(503), make_response(403)], 2, 1, "HTTP Error: 403")
 
+    def test_09_custom_headers(self):
+        headers = {
+            "Authorization": "Bearer TEST_TOKEN"
+        }
+
+        with patch(
+            "src.retry_handler.requests.get",
+            return_value=make_response(200)
+        ) as mock_get:
+
+            result = fetch_with_retry(
+                "https://example.com",
+                headers=headers
+            )
+
+            self.assertEqual(result, {"ok": True})
+
+            mock_get.assert_called_once_with(
+                "https://example.com",
+                headers=headers,
+                timeout=10
+            )
+
+    def test_10_custom_params(self):
+        params = {
+            "limit": 50,
+            "offset": 0
+        }
+
+        with patch(
+            "src.retry_handler.requests.get",
+            return_value=make_response(200)
+        ) as mock_get:
+
+            result = fetch_with_retry(
+                "https://example.com",
+                params=params,
+                timeout=30
+            )
+
+            self.assertEqual(result, {"ok": True})
+
+            mock_get.assert_called_once_with(
+                "https://example.com",
+                params=params,
+                timeout=30
+            )
+
+    def test_11_authenticated_retry(self):
+        headers = {
+            "Authorization": "Bearer TEST_TOKEN"
+        }
+
+        params = {
+            "limit": 50,
+            "offset": 0
+        }
+
+        with patch(
+            "src.retry_handler.requests.get",
+            side_effect=[
+                make_response(503),
+                make_response(200)
+            ]
+        ) as mock_get, \
+            patch("src.retry_handler.time.sleep") as mock_sleep, \
+            patch(
+                "src.retry_handler.random.uniform",
+                return_value=1.0
+            ) as mock_uniform:
+
+            result = fetch_with_retry(
+                "https://example.com",
+                headers=headers,
+                params=params,
+                timeout=30
+            )
+
+            self.assertEqual(result, {"ok": True})
+
+            expected_call = call(
+                "https://example.com",
+                headers=headers,
+                params=params,
+                timeout=30
+            )
+
+            self.assertEqual(
+                mock_get.call_args_list,
+                [expected_call, expected_call]
+            )
+
+            mock_sleep.assert_called_once_with(1.0)
+            mock_uniform.assert_called_once_with(0, 2)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

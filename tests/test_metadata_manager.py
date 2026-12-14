@@ -1,9 +1,7 @@
-
 import unittest
 import psycopg
 
 from datetime import datetime, timezone, date
-from decimal import Decimal
 from uuid import uuid4
 
 from src.database import get_connection
@@ -17,7 +15,6 @@ from src.metadata_manager import (
     get_watermark,
     update_watermark
 )
-
 
 class TestMetadataManager(unittest.TestCase):
 
@@ -40,9 +37,7 @@ class TestMetadataManager(unittest.TestCase):
             "test.csv",
             "a" * 64,
             datetime.now(timezone.utc),
-            1000,
-            Decimal("150000.00"),
-            Decimal("4500.00")
+            1000
         )
 
     def create_run(self, trigger_type="MANUAL"):
@@ -51,8 +46,6 @@ class TestMetadataManager(unittest.TestCase):
             self.run_id,
             self.batch_id,
             1000,
-            Decimal("150000.00"),
-            Decimal("4500.00"),
             trigger_type,
             "test_user"
         )
@@ -129,9 +122,7 @@ class TestMetadataManager(unittest.TestCase):
             self.run_id,
             "RUNNING",
             599,
-            1,
-            Decimal("89850.00"),
-            Decimal("2695.50")
+            1
         )
 
         with self.connection.cursor() as cursor:
@@ -140,8 +131,6 @@ class TestMetadataManager(unittest.TestCase):
                     status,
                     processed_records,
                     failed_records,
-                    output_total_amount,
-                    output_total_fee,
                     last_heartbeat_at IS NOT NULL,
                     last_progress_at IS NOT NULL
                 FROM pipeline_runs
@@ -154,8 +143,6 @@ class TestMetadataManager(unittest.TestCase):
                     "RUNNING",
                     599,
                     1,
-                    Decimal("89850.00"),
-                    Decimal("2695.50"),
                     True,
                     True
                 )

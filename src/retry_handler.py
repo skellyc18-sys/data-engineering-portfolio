@@ -3,17 +3,35 @@ import requests
 import time
 import random
 
+
 def fetch_with_retry(
     url,
     max_retries=5,
     base_delay=2,
-    max_delay=60
+    max_delay=60,
+    *,
+    headers=None,
+    params=None,
+    timeout=10
 ):
 
+    request_kwargs = {"timeout": timeout}
+
+    if headers is not None:
+        request_kwargs["headers"] = headers
+
+    if params is not None:
+        request_kwargs["params"] = params
+
     attempts = 0
+
     while attempts <= max_retries:
         try:
-            response = requests.get(url, timeout=10)
+            response = requests.get(
+                url,
+                **request_kwargs
+            )
+
             status = response.status_code
 
             if status == 200:
@@ -35,8 +53,7 @@ def fetch_with_retry(
                 min(max_delay, base_delay * 2**attempts)
             )
             time.sleep(delay)
+
         attempts += 1
 
     raise Exception(f"Retry limit exhausted: {last_error}")
-
-    # Continue here

@@ -25,20 +25,7 @@ htmlcov/
 
 # Operating system files
 .DS_Store
-Thumbs.db# Environment variables
-.env
+Thumbs.db
 
-# Python virtual environments
-.venv/
-venv/
-
-# Python cache
-__pychache__/
-*.pyc
-
-# Testing
-.pytest_cache/
-.coverage
-
-# Logs
-*.log
+# Pipeline data storage
+/data/

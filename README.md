@@ -1,163 +1,170 @@
 # Reliable Data Processing Pipeline
 
-**Current version:** v0.1.0 — Project Foundations  
-**Status:** In Development
+**Current version:** v0.2.0 — First Automated Data Ingestion
+**Status:** In Development — Local MVP
 
 ## About the Project
 
 This is a personal Data Engineering project that I'm developing to put into practice different concepts, tools, and technologies involved in building and maintaining data pipelines.
 
-Based on my previous experience supporting production data workflows, I wanted to develop a project where I could work not only on data ingestion and processing, but also on some of the operational challenges that come with maintaining these processes, such as data validation, error handling, execution monitoring, and recovery from failures.
+Based on my previous experience supporting production data workflows, I wanted to develop a project where I could work not only on data ingestion and processing, but also on operational challenges such as data validation, error handling, execution monitoring, and recovery from failures.
 
-The idea is to build an end-to-end pipeline for transactional data, starting with a local implementation and gradually incorporating additional technologies such as PySpark, Apache Airflow, and AWS services.
-
-For now, I'm focusing on building the main components of the pipeline locally while keeping in mind how these components could be integrated into a cloud-based architecture in the future.
+The goal is to build an end-to-end pipeline for transactional data, starting with a local implementation and gradually incorporating technologies such as PySpark, Apache Airflow, and AWS services. The first local MVP will focus on generating a daily Activity Report from transactional data. Additional transaction lifecycle and reconciliation reports are planned as subsequent enhancements.
 
 ## Current Implementation
 
-At this stage, the project focuses mainly on the infrastructure and metadata management components of the pipeline.
+The project now includes a working ingestion flow from the Mercado Pago Checkout API (sandbox) to local raw storage and PostgreSQL metadata tables.
 
-The following functionalities have been implemented:
+- PostgreSQL running in Docker with persistent storage.
+- Operational metadata for batches, runs, errors, checkpoints, and watermarks, separated from financial metrics.
+- Initial canonical schema for merchants, data sources, orders, and payments.
+- Parameterized SQL queries and transaction management, including rollback of related metadata operations.
+- Monotonic checkpoint and watermark updates (tested independently).
+- Authenticated HTTP requests with exponential backoff and jitter, and an orders adapter with pagination logic.
+- Recursive removal of selected sensitive field names, deterministic UTF-8 JSON serialization, and SHA-256 checksums.
+- Raw storage partitioned by merchant, source, and UTC extraction year, with unique batch filenames and atomic file publication under a single-writer assumption.
+- Ingestion coordinator that extracts orders for a supplied date interval, persists raw data, and registers batch/run metadata and financial input totals by currency in one PostgreSQL transaction.
+- Basic ingestion logging, unique attempt identifiers, and early validation of trigger types.
+- 38 passing automated tests across four supporting modules.
 
-- PostgreSQL database running in a Docker container with persistent storage.
-- Metadata and control tables to keep track of batches, executions, errors, checkpoints, and watermarks.
-- Python modules for database connectivity and metadata management.
-- Parameterized SQL queries and transaction management.
-- Automatic rollback when related database operations fail.
-- Checkpoint and watermark updates that prevent processing progress from moving backwards.
-- HTTP retry handling using exponential backoff and jitter.
-- Environment-based configuration to avoid exposing credentials in the source code.
-- Automated unit and integration tests.
-
-Although the actual data processing pipeline is still pending, these components will be used throughout its development.
+The first successful sandbox ingestion was validated manually on December 13, 2026 (December 14 UTC). The processing and reporting layers are still under development.
 
 ## Architecture
 
-The following diagram represents the general architecture that I'm working towards, including both the components that have already been implemented and those that are still pending.
-
 ```mermaid
 flowchart TD
-    A[Data Sources] -.-> B[Data Ingestion - Python]
-    B -.-> C[Raw Storage - Local / AWS S3]
-    C -.-> D[Data Processing - PySpark / AWS Glue]
-    D -.-> E[Processed Data - Parquet / S3]
-    E -.-> F[Analytical Layer - DuckDB / Athena]
-
-    O[Apache Airflow] -.-> B
-    O -.-> D
-    O -.-> M[Metadata Manager]
-
-    B -.-> R[HTTP Retry Handler]
-
+    A[Mercado Pago API - Sandbox] --> B[Python Ingestion Coordinator]
+    B --> AD[Mercado Pago Adapter]
+    AD --> R[HTTP Retry Handler]
+    B --> C[Local Raw Storage - JSON]
+    C --> M[Operational and Financial Metadata]
     M --> DB[Database Connection Module]
     DB --> P[(PostgreSQL Control Tables)]
     P --> V[Docker Persistent Volume]
-
     T[Automated Tests] --> M
     T --> R
+    T --> C
+
+    C -.-> D[Data Processing - Python / PySpark]
+    D -.-> E[Processed Data - Parquet]
+    E -.-> F[Analytical Layer - DuckDB]
+    F -.-> AR[Daily Activity Report]
+    O[Apache Airflow] -.-> B
+    O -.-> D
+    O -.-> M
 
     classDef implemented fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef planned fill:#f1f5f9,stroke:#94a3b8,color:#475569,stroke-dasharray:5 5
-
-    class M,R,DB,P,V,T implemented
-    class A,B,C,D,E,F,O planned
+    class A,B,AD,R,C,M,DB,P,V,T implemented
+    class D,E,F,AR,O planned
 ```
 
-- **Green:** Components already implemented.
-- **Gray:** Components pending implementation.
+- **Green:** Implemented components (not necessarily production-ready).
+- **Gray:** Planned components.
 
-The AWS components represent the proposed cloud architecture. The current version runs locally and does not require an AWS account.
+The current implementation is local-first and does not require an AWS account.
+
+### Raw Storage and Ingestion Lifecycle
+
+```text
+data/raw/
+└── merchant_id=1/
+    └── source_id=101/
+        └── year=2026/
+            └── batch_2026_12_14_<unique_id>.json
+```
+
+The partition date is based on extraction time in UTC, not the transaction date. Each extraction receives a unique batch identifier. The checksum is calculated over the exact sanitized, serialized bytes written to disk.
+
+Raw files are persisted before metadata registration. Batch, run, and financial input metrics are committed together in PostgreSQL. A successful ingestion does not mean that downstream processing has completed: batch and run statuses remain `PENDING` until processing is implemented.
+
+If database registration fails, the raw file is retained. PostgreSQL rolls back the metadata transaction, but the filesystem is not part of that transaction. Orphan-file recovery and metadata retries are planned; repeated independent extractions are not yet deduplicated.
 
 ## Tools and Technologies
 
-The following table includes the technologies currently being used in the project, as well as those that I plan to incorporate during the next stages of development.
-
 | Technology | Purpose | Status |
 |---|---|---|
-| Python | Pipeline development, automation, and data processing | Implemented |
-| SQL | Data manipulation and metadata management | Implemented |
-| PostgreSQL | Metadata and operational control tables | Implemented |
-| Docker | Local containerized infrastructure | Implemented |
-| Docker Compose | Container configuration and management | Implemented |
+| Python | Ingestion and pipeline development | Implemented |
+| SQL / PostgreSQL | Metadata, control tables, canonical schema | Implemented |
+| Docker / Docker Compose | Local infrastructure | Implemented |
 | Psycopg 3 | Python and PostgreSQL integration | Implemented |
 | Requests | HTTP requests and retry handling | Implemented |
-| unittest | Unit and integration testing | Implemented |
-| Git / GitHub | Version control and project documentation | Implemented |
+| Mercado Pago Checkout API | Transactional source (sandbox) | Validated |
+| pathlib / json / hashlib / decimal / logging | Raw storage, financial totals and logging | Implemented |
+| unittest | Unit and database integration tests | Implemented |
+| Git / GitHub | Version control and documentation | Implemented |
 | Pandas | Data manipulation and validation | Pending |
-| PySpark | Distributed data processing | Pending |
-| Apache Parquet | Columnar data storage | Pending |
+| PySpark | Distributed processing | Pending |
+| Apache Parquet | Columnar storage | Pending |
 | DuckDB | Local analytical queries | Pending |
-| Apache Airflow | Pipeline scheduling and orchestration | Pending |
-| GitHub Actions | Continuous integration and automated testing | Pending |
+| Apache Airflow | Scheduling and orchestration | Pending |
+| GitHub Actions | Continuous integration | Pending |
 
 ### AWS — Proposed Cloud Implementation
-
-One of the objectives of this project is to develop a local solution that could eventually be adapted to an AWS environment.
-
-The AWS services currently considered for the project are:
 
 | AWS Service | Intended Purpose | Status |
 |---|---|---|
 | Amazon S3 | Raw and processed data storage | Planned |
-| AWS Glue | ETL processes and data transformations | Planned |
-| AWS Glue Data Catalog | Data cataloging and schema management | Planned |
-| Amazon Athena | SQL queries over data stored in S3 | Planned |
+| AWS Glue | ETL and transformations | Planned |
+| AWS Glue Data Catalog | Data cataloging | Planned |
+| Amazon Athena | Analytical SQL queries | Planned |
 | AWS IAM | Access and permission management | Planned |
-| Amazon CloudWatch | Monitoring, logging, and alerting | Planned |
+| Amazon CloudWatch | Monitoring and alerting | Planned |
 
-I'm currently prioritizing local development to avoid infrastructure costs. The AWS implementation will be considered separately from the local MVP.
+Local development is prioritized to avoid infrastructure costs. Cloud deployment is separate from the local MVP.
 
 ## Metadata and Control Tables
 
-One of the first things I decided to implement was the metadata management layer.
-
-Instead of focusing exclusively on processing data, I wanted to have a way to keep track of what happens during each execution, identify failures, and determine where the pipeline should resume when something goes wrong.
-
-The current database consists of five control tables:
+Operational and financial metadata are separated so that the core execution tracking components can be reused across different data domains.
 
 | Table | Description |
 |---|---|
-| `pipeline_batches` | Stores information about incoming batches, input metrics, and processing status. |
-| `pipeline_runs` | Keeps track of individual executions, processing metrics, status, heartbeats, and retries. |
-| `pipeline_errors` | Stores errors associated with pipeline executions or individual transactions. |
-| `pipeline_checkpoints` | Keeps track of the last confirmed processing position within a batch. |
-| `pipeline_watermarks` | Keeps track of incremental processing progress for each data source. |
+| `pipeline_batches` | Incoming batches, checksum, record counts, and status. |
+| `pipeline_runs` | Executions, trigger information, processing metrics, heartbeats, and retries. |
+| `pipeline_errors` | Errors associated with runs or transactions. |
+| `pipeline_checkpoints` | Last confirmed processing position within a batch. |
+| `pipeline_watermarks` | Incremental processing progress by source. |
+| `financial_batch_metrics` | Batch-level input and output monetary totals and fees by currency. |
+| `financial_run_metrics` | Run-level input and output monetary totals and fees by currency. |
 
-The metadata operations are managed through a Python module that currently includes eight functions:
+The initial canonical schema also defines `merchants`, `data_sources`, `orders`, and `payments`. Loading these business tables is pending.
 
-| Function | Description |
+| Module | Functions / Responsibility |
 |---|---|
-| `register_batch()` | Registers a new batch. |
-| `register_run()` | Registers a new pipeline execution. |
-| `update_run()` | Updates execution status and processing metrics. |
-| `register_error()` | Registers a pipeline error. |
-| `get_checkpoint()` | Retrieves the current checkpoint. |
-| `update_checkpoint()` | Inserts or advances a checkpoint. |
-| `get_watermark()` | Retrieves the current watermark. |
-| `update_watermark()` | Inserts or advances a watermark. |
+| `metadata_manager.py` | `register_batch`, `register_run`, `update_run`, `register_error`, `get_checkpoint`, `update_checkpoint`, `get_watermark`, `update_watermark` |
+| `financial_metadata_manager.py` | `register_financial_batch_metrics`, `register_financial_run_metrics`, `update_financial_batch_metrics`, `update_financial_run_metrics` |
+| `raw_storage.py` | `build_raw_path`, `sanitize_data`, `serialize_data`, `calculate_checksum`, `write_raw_file` |
+| `mercadopago_adapter.py` | Configuration, authentication, UTC date formatting, order retrieval and pagination |
+| `ingestion.py` | `ingest_mercadopago`: coordinates extraction, raw persistence and metadata registration |
 
-For the database operations, I decided to pass the connection as a parameter instead of creating a new connection inside each function. This allows related operations, such as registering a batch and its corresponding execution, to be performed within the same transaction.
-
-If one of these operations fails, the transaction can be rolled back without leaving incomplete records in the database.
+Database connections are passed into metadata functions so related operations can share a transaction. Financial totals are aggregated using `Decimal`; unavailable fees are stored as `NULL`, not zero. Order totals represent source order amounts, not confirmed settlement or net revenue.
 
 ## Project Structure
 
 ```text
 data-engineering-portfolio/
-│
 ├── src/
 │   ├── database.py
 │   ├── metadata_manager.py
-│   └── retry_handler.py
-│
+│   ├── financial_metadata_manager.py
+│   ├── retry_handler.py
+│   ├── mercadopago_adapter.py
+│   ├── raw_storage.py
+│   └── ingestion.py
 ├── tests/
 │   ├── test_metadata_manager.py
-│   └── test_retry_handler.py
-│
+│   ├── test_financial_metadata_manager.py
+│   ├── test_retry_handler.py
+│   └── test_raw_storage.py
 ├── sql/
 │   ├── 001_create_metadata_tables.sql
-│   └── 002_create_progress_tables.sql
-│
+│   ├── 002_create_progress_tables.sql
+│   ├── 003_create_canonical_tables.sql
+│   └── 004_refactor_metadata.sql
+├── tools/
+│   └── mercadopago/
+│       └── token_generator.html
+├── data/                  # Local generated data; excluded from Git
 ├── compose.yaml
 ├── requirements.txt
 ├── .env.example
@@ -167,72 +174,66 @@ data-engineering-portfolio/
 
 ## Testing
 
-The project currently includes two sets of automated tests:
+### Latest Automated Test Results
 
-- Unit tests for the HTTP retry handler, using mocks to simulate different HTTP responses and connection errors.
-- Integration tests for the metadata management module, using a real PostgreSQL database.
+Local regression run on December 13, 2026:
 
-### Current Test Results
-
-| Test Suite | Tests | Latest Local Result |
+| Test Suite | Tests | Result |
 |---|---:|---|
-| Retry Handler | 8 | Passed |
+| Retry Handler | 11 | Passed |
 | Metadata Manager | 7 | Passed |
-| **Total** | **15** | **Passed** |
+| Financial Metadata Manager | 10 | Passed |
+| Raw Storage | 10 | Passed |
+| **Total** | **38** | **Passed** |
 
-Some of the scenarios covered by these tests include:
+The full suite completed in 1.820 seconds in the local development environment.
 
-- Successful HTTP requests.
-- Transient and permanent HTTP errors.
-- Connection errors and timeouts.
-- Retry exhaustion.
-- Batch and execution registration.
-- Database constraint violations and transaction rollback.
-- Execution status and metadata updates.
-- Pipeline error registration.
-- Checkpoint and watermark initialization.
-- Prevention of checkpoint and watermark regression.
+Coverage includes HTTP success and failure scenarios, authenticated requests, retries and exhaustion; metadata transactions, referential integrity, currency-specific financial metrics, checkpoints and watermarks; UTC path construction, recursive sanitization, non-mutation, deterministic serialization, checksums, overwrite prevention and temporary-file cleanup after a simulated publication failure.
 
-For the integration tests, each test uses its own database connection and unique identifiers. Test records are rolled back after execution to avoid leaving unnecessary data in the database.
+Database tests use unique identifiers and roll back test records. Raw storage tests use temporary directories. HTTP tests use mocks.
 
-Additional tests will be incorporated as the pipeline develops, particularly for data quality, idempotency, and recovery from processing failures.
+### First Manual End-to-End Ingestion Validation
+
+| Check | Observed result |
+|---|---|
+| Source | Mercado Pago Checkout API sandbox |
+| Extraction interval | December 10 to December 11, 2026 (UTC boundaries) |
+| Orders retrieved | 1 |
+| Raw file | Successfully stored; SHA-256 independently verified |
+| Metadata | One batch and one run committed, both `PENDING` |
+| Financial input amount | MXN 1,000.00, recorded at batch and run levels |
+| Financial input fees | `NULL` (not yet available/validated) |
+| Trigger | `MANUAL` |
+
+During integration, a lowercase trigger type violated a PostgreSQL CHECK constraint. The metadata transaction rolled back, while raw files were preserved. Three orphan files were observed with identical checksums. Normalization and early validation of trigger types resolved the failure; a subsequent ingestion completed successfully. The incident confirmed the separation between database atomicity and filesystem persistence.
+
+Dedicated automated tests for the adapter and ingestion coordinator, multi-page extraction validation, and orphan-file recovery are still pending.
 
 ## Local Setup
 
-The following instructions are based on my current development environment, which uses Ubuntu through WSL2, Python 3.14, Docker Engine, and PostgreSQL 17.
+The development environment uses Ubuntu through WSL2, Python 3.14, Docker Engine, and PostgreSQL 17.
 
 ### Prerequisites
 
 - Python 3.14
-- Docker Engine or Docker Desktop
-- Docker Compose
-- Git
-- Bash-compatible terminal
+- Docker Engine or Docker Desktop with Docker Compose
+- Git and a Bash-compatible terminal
 
 ### 1. Environment configuration
 
-From the root directory of the project, create a local configuration file:
+From the repository root:
 
 ```bash
 cp .env.example .env
 ```
 
-Update the database password in `.env` before starting PostgreSQL.
-
-The `.env` file is excluded from version control to avoid exposing local credentials.
+Configure database credentials in `.env` before starting PostgreSQL. For sandbox ingestion, also configure `MERCADOPAGO_TEST_ACCESS_TOKEN` using your own test credentials. The sandbox token-generation utility additionally uses a test public key. Do not use production credentials or commit secrets.
 
 ### 2. Python environment
-
-Create and activate a virtual environment:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Install the required dependencies:
-
-```bash
 python -m pip install -r requirements.txt
 ```
 
@@ -244,47 +245,46 @@ docker compose ps
 docker compose exec postgres pg_isready
 ```
 
-Make sure PostgreSQL is ready to accept connections before continuing.
+### 4. Initialize the database schema
 
-### 4. Create the control tables
-
-For a new database, execute the following SQL scripts in order:
+For a **new, empty database**, execute the four SQL scripts in order:
 
 ```bash
-docker compose exec -T postgres psql \
-    -U portfolio_user \
-    -d portfolio_db \
-    -v ON_ERROR_STOP=1 \
-    --single-transaction \
-    -f - < sql/001_create_metadata_tables.sql
+for script in sql/001_create_metadata_tables.sql \
+              sql/002_create_progress_tables.sql \
+              sql/003_create_canonical_tables.sql \
+              sql/004_refactor_metadata.sql; do
+    docker compose exec -T postgres psql \
+        -U portfolio_user -d portfolio_db \
+        -v ON_ERROR_STOP=1 --single-transaction \
+        -f - < "$script" || break
+done
 ```
 
-```bash
-docker compose exec -T postgres psql \
-    -U portfolio_user \
-    -d portfolio_db \
-    -v ON_ERROR_STOP=1 \
-    --single-transaction \
-    -f - < sql/002_create_progress_tables.sql
-```
+Adjust the database name and user if you changed the defaults. Do not rerun initialization blindly against an existing database. Migration 004 requires empty operational batch and run tables; existing records would require a separate migration/backfill strategy. A clean installation of the complete four-script sequence has not yet been independently validated.
 
-These scripts only need to be executed when initializing a new database.
-
-If you modified the default database name or username in your environment configuration, make sure to update the commands accordingly.
-
-### 5. Verify database connectivity
+### 5. Verify connectivity and run tests
 
 ```bash
 python -m src.database
-```
-
-### 6. Run the automated tests
-
-```bash
 python -m unittest discover -s tests -v
 ```
 
-PostgreSQL must be running and the control tables must have been created before executing the integration tests.
+PostgreSQL must be running with the current schema before executing database integration tests.
+
+### 6. Run the sandbox ingestion example
+
+```bash
+python -m src.ingestion
+```
+
+The current module entry point uses a fixed example date interval. Adjust the interval to match orders in your own sandbox account. Run from the repository root. Repeated executions may create additional batches and raw files for the same source data; automatic scheduling and deduplication are pending.
+
+The command returns an ingestion summary with batch and run identifiers, raw path, checksum, record count and ingestion status. Local files can be inspected with:
+
+```bash
+find data/raw -type f
+```
 
 ### 7. Stop the local environment
 
@@ -293,72 +293,68 @@ deactivate
 docker compose stop
 ```
 
-The database and its tables will remain available in the Docker persistent volume.
+The database remains available in its Docker persistent volume.
 
 ## Development Roadmap
 
-The project is being developed incrementally. My intention is to have each main component working and tested before integrating it into the complete pipeline.
-
 ### Phase 1 — Project Foundations
 
-- [x] Local development environment.
-- [x] Docker and PostgreSQL configuration.
-- [x] Metadata and control tables.
-- [x] Database connectivity.
-- [x] HTTP retry handler.
-- [x] Metadata management module.
-- [x] Unit and integration testing.
-- [x] Initial project documentation.
+- [x] Local development environment, Docker and PostgreSQL.
+- [x] Metadata/control tables and database connectivity.
+- [x] Retry handler and metadata management modules.
+- [x] Initial automated tests and documentation.
 
 ### Phase 2 — Data Ingestion
 
-- [ ] Define transactional data sources.
-- [ ] Implement data extraction from APIs and files.
-- [ ] Store and organize raw data.
-- [ ] Implement data validation.
-- [ ] Generate ingestion metadata.
+- [x] Define initial transactional source (Mercado Pago sandbox).
+- [x] Implement API extraction adapter and pagination logic.
+- [x] Implement local raw storage and checksum calculation.
+- [x] Implement initial sensitive-field filtering.
+- [x] Generate operational and financial ingestion metadata.
+- [x] Validate first manual end-to-end ingestion and supporting regression suite.
+- [ ] Add dedicated adapter and ingestion coordinator tests, including pagination and date-boundary cases.
+- [ ] Complete validation, sensitive-field review, and source completeness checks.
+- [ ] Implement metadata retries, orphan-file recovery and deduplication.
 - [ ] Integrate incremental ingestion with watermarks.
 
 ### Phase 3 — Data Processing
 
-- [ ] Data cleaning and transformations.
-- [ ] Distributed processing using PySpark.
+- [ ] Data validation, cleaning and canonical transformations.
+- [ ] Load canonical business tables.
 - [ ] Checkpoint-based processing and recovery.
-- [ ] Store processed data in Parquet format.
-- [ ] Implement an analytical layer using DuckDB.
-- [ ] Data reconciliation and aggregation.
-- [ ] End-to-end idempotency testing.
+- [ ] Explore PySpark and Parquet for processing and storage.
+- [ ] Implement local analytical queries and the daily Activity Report.
+- [ ] Validate end-to-end idempotency and financial consistency.
 
 ### Phase 4 — Orchestration and Monitoring
 
-- [ ] Implement Apache Airflow DAGs.
-- [ ] Configure scheduled executions and dependencies.
-- [ ] Implement logging and monitoring.
-- [ ] Integrate retry and recovery mechanisms.
+- [ ] Implement scheduling and dependencies with Apache Airflow.
+- [ ] Extend logging, monitoring, retry and recovery mechanisms.
 - [ ] Implement continuous integration using GitHub Actions.
-- [ ] Complete end-to-end pipeline testing.
+- [ ] Complete end-to-end pipeline testing and local MVP release.
 
-### Phase 5 — Cloud Architecture
+### Phase 5 — Cloud Architecture (Post-MVP)
 
-- [ ] Adapt the storage layer to Amazon S3.
-- [ ] Explore AWS Glue for ETL and distributed processing.
-- [ ] Integrate AWS Glue Data Catalog.
+- [ ] Adapt storage to Amazon S3.
+- [ ] Explore AWS Glue and Glue Data Catalog.
 - [ ] Adapt analytical queries to Amazon Athena.
-- [ ] Define IAM roles and permissions.
-- [ ] Explore CloudWatch for logging and monitoring.
+- [ ] Define IAM permissions and explore CloudWatch.
 
-The first MVP will focus on the local implementation. Cloud deployment is a subsequent objective and is not required to run the current project.
+Additional data sources, file-based extraction, transaction lifecycle reporting and financial reconciliation are subsequent enhancements.
 
 ## Current Status and Limitations
 
-Version v0.1.0 represents the initial foundation of the project.
+Version v0.2.0 represents the first working local ingestion milestone, not a production-ready pipeline or a completed Activity Report.
 
-At this point, the database infrastructure, metadata management functions, retry handler, and their corresponding tests have been implemented.
+- Validation has used sandbox data with one retrieved order; production behavior and multi-page extraction remain unverified.
+- The current extraction uses creation-date filtering; capture of later updates to older orders and exact interval-boundary behavior require further validation.
+- Sensitive-field filtering is provisional and not a complete privacy or security policy. Raw files and credentials are excluded from Git.
+- Atomic file publication assumes a single writer; concurrent overwrite protection and crash recovery require further work.
+- Metadata retries, automatic orphan recovery, durable attempt tracking and cross-extraction idempotency are pending.
+- Raw storage paths are relative to the repository working directory.
+- Checkpoints and watermarks have been tested independently but are not yet integrated into the ingestion/processing flow.
+- Processing, reporting, scheduling, CI and cloud deployment are not yet implemented.
 
-The ingestion, transformation, analytical, and orchestration layers are still under development. The current checkpoint and watermark mechanisms have been tested independently, but they still need to be integrated with the actual data processing pipeline.
+Through my previous professional experience, I've had the opportunity to support production data pipelines, contribute to process improvements, and troubleshoot issues affecting data processing and delivery. With this project, I want to build on that experience by taking ownership of the architecture, implementation, testing, and eventual orchestration of an end-to-end pipeline.
 
-Through my previous professional experience, I've had the opportunity to work with production data pipelines, support their daily operations, contribute to process and design improvements, and troubleshoot issues affecting data processing and delivery.
-
-With this project, I want to build on that experience and further strengthen my Data Engineering skills by taking ownership of the entire development process, from the initial architecture and design decisions to the implementation, testing, and orchestration of an end-to-end data pipeline.
-
-I'll continue updating this repository as I implement and test each of the remaining components.
+I'll continue updating this repository as I implement and test each remaining component.

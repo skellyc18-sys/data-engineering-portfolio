@@ -1,5 +1,4 @@
 from datetime import datetime, date
-from decimal import Decimal
 import psycopg
 
 def register_batch(
@@ -8,9 +7,7 @@ def register_batch(
         source_identifier: str,
         input_checksum: str,
         source_arrived_at: datetime,
-        total_records: int,
-        input_total_amount: Decimal,
-        input_total_fee: Decimal
+        total_records: int
 ) -> None:
 
     with connection.cursor() as cursor:
@@ -20,19 +17,15 @@ def register_batch(
             source_identifier,
             input_checksum,
             source_arrived_at,
-            total_records,
-            input_total_amount,
-            input_total_fee
+            total_records
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s)
         """, (
             batch_id,
             source_identifier,
             input_checksum,
             source_arrived_at,
-            total_records,
-            input_total_amount,
-            input_total_fee
+            total_records
             ))
 
 def register_run(
@@ -40,8 +33,6 @@ def register_run(
         run_id: str,
         batch_id: str,
         input_records: int,
-        input_total_amount: Decimal,
-        input_total_fee: Decimal,
         trigger_type: str,
         triggered_by: str
 ) -> None:
@@ -51,18 +42,14 @@ def register_run(
                 run_id,
                 batch_id,
                 input_records,
-                input_total_amount,
-                input_total_fee,
                 trigger_type,
                 triggered_by
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s)
         """, (
             run_id,
             batch_id,
             input_records,
-            input_total_amount,
-            input_total_fee,
             trigger_type,
             triggered_by
         ))
@@ -72,9 +59,7 @@ def update_run(
         run_id: str,
         status: str,
         processed_records: int,
-        failed_records: int,
-        output_total_amount: Decimal,
-        output_total_fee: Decimal
+        failed_records: int
 ) -> None:
 
     with connection.cursor() as cursor:
@@ -84,8 +69,6 @@ def update_run(
                 status = %s,
                 processed_records = %s,
                 failed_records = %s,
-                output_total_amount = %s,
-                output_total_fee = %s,
                 last_heartbeat_at = clock_timestamp(),
                 last_progress_at = clock_timestamp()
             WHERE run_id = %s;
@@ -93,8 +76,6 @@ def update_run(
             status,
             processed_records,
             failed_records,
-            output_total_amount,
-            output_total_fee,
             run_id
         ))
         if cursor.rowcount == 0:
