@@ -29,10 +29,22 @@ def build_raw_path(
 SENSITIVE_FIELDS = {
     "token",
     "access_token",
+    "refresh_token",
     "card_token",
     "card_number",
     "security_code",
-    "cvv"
+    "cvv",
+    "cvc",
+    "password",
+    "client_secret",
+    "authorization",
+    "api_key",
+    "private_key",
+    "public_key",
+    "email",
+    "phone",
+    "identification",
+    "cardholder"
 }
 
 def sanitize_data(data):

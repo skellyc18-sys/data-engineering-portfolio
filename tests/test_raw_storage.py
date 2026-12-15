@@ -143,3 +143,36 @@ class TestRawStorage(unittest.TestCase):
                 write_raw_file(path=path, data=data)
             self.assertFalse(path.exists())
             self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_11_extended_sensitive_fields(self):
+        data = {
+            "id": "ORD001",
+            "payer": {
+                "email": "test@example.com",
+                "phone": "1234567890",
+                "identification": {"number": "123456"}
+            },
+            "payments": [
+                {
+                    "id": "PAY001",
+                    "amount": "1000.00",
+                    "CVV": "123",
+                    "cardholder": {"name": "Test User"}
+                }
+            ],
+            "access_token": "secret",
+            "client_secret": "secret"
+        }
+
+        expected = {
+            "id": "ORD001",
+            "payer": {},
+            "payments": [
+                {
+                    "id": "PAY001",
+                    "amount": "1000.00"
+                }
+            ]
+        }
+
+        self.assertEqual(sanitize_data(data), expected)

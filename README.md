@@ -176,15 +176,21 @@ data-engineering-portfolio/
 
 ### Latest Automated Test Results
 
-Local regression run on December 13, 2026:
+Local regression run on December 14, 2026:
 
 | Test Suite | Tests | Result |
 |---|---:|---|
 | Retry Handler | 11 | Passed |
 | Metadata Manager | 7 | Passed |
 | Financial Metadata Manager | 10 | Passed |
-| Raw Storage | 10 | Passed |
-| **Total** | **38** | **Passed** |
+| Raw Storage | 11 | Passed |
+| Ingestion | 9 | Passed |
+| Data Validator | 10 | Passed |
+| **Total** | **58** | **Passed** |
+
+All 58 automated tests passed successfully in 4.753 seconds, with no regressions detected.
+
+The latest additions cover ingestion coordination, data validation, financial metrics across multiple currencies, sensitive data sanitization, and secure logging. They also verify the expected behavior when failures occur during extraction, raw storage, data validation, and metadata registration.
 
 The full suite completed in 1.820 seconds in the local development environment.
 
@@ -312,8 +318,8 @@ The database remains available in its Docker persistent volume.
 - [x] Implement initial sensitive-field filtering.
 - [x] Generate operational and financial ingestion metadata.
 - [x] Validate first manual end-to-end ingestion and supporting regression suite.
-- [ ] Add dedicated adapter and ingestion coordinator tests, including pagination and date-boundary cases.
-- [ ] Complete validation, sensitive-field review, and source completeness checks.
+- [x] Add dedicated adapter and ingestion coordinator tests, including pagination and date-boundary cases.
+- [x] Complete validation, sensitive-field review, and source completeness checks.
 - [ ] Implement metadata retries, orphan-file recovery and deduplication.
 - [ ] Integrate incremental ingestion with watermarks.
 

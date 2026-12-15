@@ -17,6 +17,7 @@ from src.raw_storage import build_raw_path, write_raw_file
 from src.database import get_connection
 from src.metadata_manager import register_batch, register_run
 from src.financial_metadata_manager import register_financial_batch_metrics, register_financial_run_metrics
+from src.data_validator import validate_orders
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +30,17 @@ def ingest_mercadopago(
     triggered_by: str
 ):
     attempt_id = uuid4().hex
+
+    stage = "INITIALIZATION"
+
     try:
+        stage = "INPUT_VALIDATION"
         trigger_type = trigger_type.upper()
 
         if trigger_type not in {"SCHEDULED", "MANUAL", "EVENT"}:
             raise ValueError(f"Invalid trigger_type: {trigger_type}")
 
+        stage = "EXTRACTION"
         token = get_mercadopago_config()
         data = fetch_all_orders(
             access_token=token["access_token"],
@@ -45,21 +51,28 @@ def ingest_mercadopago(
         total_records = len(data)
         extracted_at = datetime.now(timezone.utc)
         batch_id = f"batch_{extracted_at.strftime('%Y_%m_%d')}_{uuid4().hex}"
+
+        stage = "RAW_PREPARATION"
         data  = sanitize_data(data=data)
         serialized_data = serialize_data(data=data)
         checksum = calculate_checksum(data=serialized_data)
 
+        stage = "RAW_STORAGE"
         path = build_raw_path(merchant_id, source_id, batch_id, extracted_at)
         write_raw_file(path=path, data=serialized_data)
 
+        stage = "DATA_VALIDATION"
+        validate_orders(data)
+
+        stage = "FINANCIAL_METRICS"
         currency_totals= {}
         for order in data:
             total_amount = Decimal(order["total_amount"])
             currency = order["currency"]
             currency_totals[currency] = currency_totals.get(currency, Decimal(0)) + total_amount
 
+        stage = "METADATA_REGISTRATION"
         run_id = uuid4().hex
-
         with get_connection() as connection:
             register_batch(
                 connection=connection,
@@ -94,6 +107,8 @@ def ingest_mercadopago(
                     input_total_amount=amount,
                     input_total_fee=None
                 )
+
+        stage = "FINALIZATION"
         ingest_file = {
             "attempt_id": attempt_id,
             "batch_id": batch_id,
@@ -103,18 +118,27 @@ def ingest_mercadopago(
             "raw_path": str(path),
             "status": "success"
         }
-
         logger.info(
-            f"Ingestion successfull: attempt_id={attempt_id}, "
-            f"batch_id={batch_id}, run_id={run_id}, "
-            f"total_recods={total_records}"
+            "Ingestion successful: attempt_id=%s, "
+            "batch_id=%s, run_id=%s, total_records=%s",
+            attempt_id,
+            batch_id,
+            run_id,
+            total_records
         )
 
         return ingest_file
 
-    except Exception:
-        logger.exception(f"Ingestion failed: attempt_id={attempt_id}, "
-                         f"merchant_id={merchant_id}, source_id={source_id}")
+    except Exception as exc:
+        logger.error(
+            "Ingestion failed: attempt_id=%s, merchant_id=%s, "
+            "source_id=%s, stage=%s, error_type=%s",
+            attempt_id,
+            merchant_id,
+            source_id,
+            stage,
+            type(exc).__name__
+        )
         raise
 
 if __name__ == "__main__":
