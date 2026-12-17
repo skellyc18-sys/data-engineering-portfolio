@@ -13,7 +13,8 @@ from src.metadata_manager import (
     get_checkpoint,
     update_checkpoint,
     get_watermark,
-    update_watermark
+    update_watermark,
+    find_existing_batch
 )
 
 class TestMetadataManager(unittest.TestCase):
@@ -29,6 +30,16 @@ class TestMetadataManager(unittest.TestCase):
         self.run_id = f"run_test_{suffix}"
         self.error_id = f"error_test_{suffix}"
         self.source_id = f"source_test_{suffix}"
+        self.extraction_key = {
+            "source_identifier": self.source_id,
+            "window_start": datetime(
+                2026, 12, 10, tzinfo=timezone.utc
+            ),
+            "window_end": datetime(
+                2026, 12, 11, tzinfo=timezone.utc
+            ),
+            "input_checksum": "a" * 64
+        }
 
     def create_batch(self):
         register_batch(
@@ -37,7 +48,9 @@ class TestMetadataManager(unittest.TestCase):
             "test.csv",
             "a" * 64,
             datetime.now(timezone.utc),
-            1000
+            1000,
+            datetime(2026, 12, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 11, tzinfo=timezone.utc)
         )
 
     def create_run(self, trigger_type="MANUAL"):
@@ -48,6 +61,27 @@ class TestMetadataManager(unittest.TestCase):
             1000,
             trigger_type,
             "test_user"
+        )
+
+    def create_idempotency_batch(self, batch_id, **overrides):
+        extraction_key = self.extraction_key.copy()
+        extraction_key.update(overrides)
+
+        register_batch(
+            connection=self.connection,
+            batch_id=batch_id,
+            source_arrived_at=datetime.now(timezone.utc),
+            total_records=1000,
+            **extraction_key
+        )
+
+    def lookup_batch(self, **overrides):
+        extraction_key = self.extraction_key.copy()
+        extraction_key.update(overrides)
+
+        return find_existing_batch(
+            connection=self.connection,
+            **extraction_key
         )
 
     def test_01_register_batch(self):
@@ -230,7 +264,113 @@ class TestMetadataManager(unittest.TestCase):
                     get_watermark(self.connection, self.source_id),
                     expected
                 )
+    def test_08_find_existing_batch(self):
+        self.create_idempotency_batch(self.batch_id)
 
+        self.assertEqual(
+            self.lookup_batch(),
+            self.batch_id
+        )
+
+    def test_09_missing_batch(self):
+        self.assertIsNone(
+            self.lookup_batch()
+        )
+
+    def test_10_different_extraction_window(self):
+        self.create_idempotency_batch(self.batch_id)
+
+        different_window = {
+            "window_start": datetime(
+                2026, 12, 11, tzinfo=timezone.utc
+            ),
+            "window_end": datetime(
+                2026, 12, 12, tzinfo=timezone.utc
+            )
+        }
+
+        self.assertIsNone(
+            self.lookup_batch(**different_window)
+        )
+
+        new_batch_id = f"batch_test_{uuid4().hex}"
+
+        self.create_idempotency_batch(
+            new_batch_id,
+            **different_window
+        )
+
+        self.assertEqual(
+            self.lookup_batch(**different_window),
+            new_batch_id
+        )
+
+    def test_11_different_checksum(self):
+        self.create_idempotency_batch(self.batch_id)
+
+        self.assertIsNone(
+            self.lookup_batch(input_checksum="b" * 64)
+        )
+
+        new_batch_id = f"batch_test_{uuid4().hex}"
+
+        self.create_idempotency_batch(
+            new_batch_id,
+            input_checksum="b" * 64
+        )
+
+        self.assertEqual(
+            self.lookup_batch(input_checksum="b" * 64),
+            new_batch_id
+        )
+
+    def test_12_different_source(self):
+        self.create_idempotency_batch(self.batch_id)
+
+        different_source = f"source_test_{uuid4().hex}"
+
+        self.assertIsNone(
+            self.lookup_batch(
+                source_identifier=different_source
+            )
+        )
+
+        new_batch_id = f"batch_test_{uuid4().hex}"
+
+        self.create_idempotency_batch(
+            new_batch_id,
+            source_identifier=different_source
+        )
+
+        self.assertEqual(
+            self.lookup_batch(
+                source_identifier=different_source
+            ),
+            new_batch_id
+        )
+
+    def test_13_duplicate_extraction_constraint(self):
+        self.create_idempotency_batch(self.batch_id)
+
+        duplicate_batch_id = f"batch_test_{uuid4().hex}"
+
+        with self.assertRaises(
+            psycopg.errors.UniqueViolation
+        ) as error:
+            with self.connection.transaction():
+                self.create_idempotency_batch(
+                    duplicate_batch_id
+                )
+
+        self.assertEqual(
+            error.exception.diag.constraint_name,
+            "pipeline_batches_unique_extraction"
+        )
+
+        self.assertEqual(
+            self.lookup_batch(),
+            self.batch_id
+        )
 
 if __name__ == "__main__":
     unittest.main()

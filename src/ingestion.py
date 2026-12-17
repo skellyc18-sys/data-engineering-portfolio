@@ -15,7 +15,7 @@ from src.raw_storage import (
 )
 from src.raw_storage import build_raw_path, write_raw_file
 from src.database import get_connection
-from src.metadata_manager import register_batch, register_run
+from src.metadata_manager import register_batch, register_run, find_existing_batch
 from src.financial_metadata_manager import register_financial_batch_metrics, register_financial_run_metrics
 from src.data_validator import validate_orders
 
@@ -57,6 +57,33 @@ def ingest_mercadopago(
         serialized_data = serialize_data(data=data)
         checksum = calculate_checksum(data=serialized_data)
 
+        stage = "DUPLICATE_CHECK"
+        with get_connection() as connection:
+            existing_batch_id = find_existing_batch(
+                connection=connection,
+                source_identifier=str(source_id),
+                window_start=begin_date,
+                window_end=end_date,
+                input_checksum=checksum
+            )
+        if existing_batch_id is not None:
+            metadata_file = {
+                "attempt_id": attempt_id,
+                "batch_id": existing_batch_id,
+                "run_id": None,
+                "total_records": total_records,
+                "checksum": checksum,
+                "raw_path": None,
+                "status": "duplicate"
+            }
+            logger.info(
+                "Duplicated ingestion detected - attempt_id: %s, "
+                "batch_id: %s already exists",
+                attempt_id,
+                existing_batch_id
+            )
+            return metadata_file
+
         stage = "RAW_STORAGE"
         path = build_raw_path(merchant_id, source_id, batch_id, extracted_at)
         write_raw_file(path=path, data=serialized_data)
@@ -80,7 +107,9 @@ def ingest_mercadopago(
                 source_identifier=str(source_id),
                 input_checksum=checksum,
                 source_arrived_at=extracted_at,
-                total_records=total_records
+                total_records=total_records,
+                window_start=begin_date,
+                window_end=end_date
             )
             for currency, amount in currency_totals.items():
                 register_financial_batch_metrics(

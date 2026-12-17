@@ -176,17 +176,17 @@ data-engineering-portfolio/
 
 ### Latest Automated Test Results
 
-Local regression run on December 14, 2026:
+Local regression run on December 17, 2026:
 
 | Test Suite | Tests | Result |
 |---|---:|---|
 | Retry Handler | 11 | Passed |
-| Metadata Manager | 7 | Passed |
+| Metadata Manager | 13 | Passed |
 | Financial Metadata Manager | 10 | Passed |
 | Raw Storage | 11 | Passed |
-| Ingestion | 9 | Passed |
 | Data Validator | 10 | Passed |
-| **Total** | **58** | **Passed** |
+| Ingestion | 10 | Passed |
+| **Total** | **65** | **Passed** |
 
 All 58 automated tests passed successfully in 4.753 seconds, with no regressions detected.
 
@@ -197,6 +197,10 @@ The full suite completed in 1.820 seconds in the local development environment.
 Coverage includes HTTP success and failure scenarios, authenticated requests, retries and exhaustion; metadata transactions, referential integrity, currency-specific financial metrics, checkpoints and watermarks; UTC path construction, recursive sanitization, non-mutation, deterministic serialization, checksums, overwrite prevention and temporary-file cleanup after a simulated publication failure.
 
 Database tests use unique identifiers and roll back test records. Raw storage tests use temporary directories. HTTP tests use mocks.
+
+Batch-level idempotency has been implemented and validated through automated tests and real sandbox executions. Repeated extractions with the same source, extraction window, and checksum are skipped without creating additional raw files or metadata records.
+
+Concurrent ingestion handling, orphan raw file recovery, and incremental extraction using watermarks remain under development.
 
 ### First Manual End-to-End Ingestion Validation
 
@@ -259,7 +263,8 @@ For a **new, empty database**, execute the four SQL scripts in order:
 for script in sql/001_create_metadata_tables.sql \
               sql/002_create_progress_tables.sql \
               sql/003_create_canonical_tables.sql \
-              sql/004_refactor_metadata.sql; do
+              sql/004_refactor_metadata.sql \
+              sql/005_add_batch_extraction_window.sql; do
     docker compose exec -T postgres psql \
         -U portfolio_user -d portfolio_db \
         -v ON_ERROR_STOP=1 --single-transaction \
@@ -360,6 +365,11 @@ Version v0.2.0 represents the first working local ingestion milestone, not a pro
 - Raw storage paths are relative to the repository working directory.
 - Checkpoints and watermarks have been tested independently but are not yet integrated into the ingestion/processing flow.
 - Processing, reporting, scheduling, CI and cloud deployment are not yet implemented.
+- Extraction window tracking for incoming batches.
+- Checksum-based batch deduplication using source identifiers and extraction windows.
+- Database-level uniqueness constraints to prevent duplicate batch registration.
+- Early duplicate detection to avoid redundant raw file writes and metadata registration.
+- Idempotency validation through automated tests and real Mercado Pago Sandbox executions.
 
 Through my previous professional experience, I've had the opportunity to support production data pipelines, contribute to process improvements, and troubleshoot issues affecting data processing and delivery. With this project, I want to build on that experience by taking ownership of the architecture, implementation, testing, and eventual orchestration of an end-to-end pipeline.
 

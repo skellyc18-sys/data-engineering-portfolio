@@ -37,7 +37,9 @@ class TestFinancialMetadataManager(unittest.TestCase):
             "test.csv",
             "a" * 64,
             datetime.now(timezone.utc),
-            1000
+            1000,
+            datetime(2026, 12, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 11, tzinfo=timezone.utc)
         )
 
     def create_run(self, trigger_type="MANUAL"):

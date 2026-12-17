@@ -65,6 +65,11 @@ class TestIngestion(unittest.TestCase):
 
         self.mock_connection.return_value.__exit__.return_value = False
 
+        self.mock_find_batch = self.start_mock(
+            "find_existing_batch",
+            return_value=None
+        )
+
         self.mock_batch = self.start_mock("register_batch")
         self.mock_run = self.start_mock("register_run")
 
@@ -116,7 +121,9 @@ class TestIngestion(unittest.TestCase):
             source_arrived_at=self.mock_batch.call_args.kwargs[
                 "source_arrived_at"
             ],
-            total_records=1
+            total_records=1,
+            window_start=self.params["begin_date"],
+            window_end=self.params["end_date"]
         )
 
         self.mock_run.assert_called_once_with(
@@ -227,6 +234,7 @@ class TestIngestion(unittest.TestCase):
             ingest_mercadopago(**self.params)
 
         self.mock_connection.assert_not_called()
+        self.mock_find_batch.assert_not_called()
 
         self.assertEqual(
             list(self.base_path.rglob("*.json")), []
@@ -240,8 +248,13 @@ class TestIngestion(unittest.TestCase):
             with self.assertRaises(OSError):
                 ingest_mercadopago(**self.params)
 
-        self.mock_connection.assert_not_called()
+        self.mock_connection.assert_called_once()
+        self.mock_find_batch.assert_called_once()
+
         self.mock_batch.assert_not_called()
+        self.mock_run.assert_not_called()
+        self.mock_batch_metrics.assert_not_called()
+        self.mock_run_metrics.assert_not_called()
 
         self.assertEqual(
             list(self.base_path.rglob("*.json")), []
@@ -284,8 +297,13 @@ class TestIngestion(unittest.TestCase):
         with self.assertRaises(ValueError):
             ingest_mercadopago(**self.params)
 
-        self.mock_connection.assert_not_called()
+        self.mock_connection.assert_called_once()
+        self.mock_find_batch.assert_called_once()
+
         self.mock_batch.assert_not_called()
+        self.mock_run.assert_not_called()
+        self.mock_batch_metrics.assert_not_called()
+        self.mock_run_metrics.assert_not_called()
 
         raw_files = list(self.base_path.rglob("*.json"))
         self.assertEqual(len(raw_files), 1)
@@ -307,6 +325,42 @@ class TestIngestion(unittest.TestCase):
         self.assertIn("merchant_id=1", log_output)
         self.assertIn("source_id=101", log_output)
         self.assertNotIn(secret, log_output)
+
+    def test_10_duplicate_ingestion(self):
+        existing_batch_id = "batch_existing_001"
+
+        self.mock_find_batch.return_value = existing_batch_id
+
+        with patch("src.ingestion.write_raw_file") as mock_write:
+            result = ingest_mercadopago(**self.params)
+
+            mock_write.assert_not_called()
+
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["batch_id"], existing_batch_id)
+        self.assertEqual(result["total_records"], 1)
+
+        self.assertIsNone(result["run_id"])
+        self.assertIsNone(result["raw_path"])
+
+        self.mock_find_batch.assert_called_once_with(
+            connection=self.connection,
+            source_identifier="101",
+            window_start=self.params["begin_date"],
+            window_end=self.params["end_date"],
+            input_checksum=result["checksum"]
+        )
+
+        self.mock_connection.assert_called_once()
+
+        self.mock_batch.assert_not_called()
+        self.mock_run.assert_not_called()
+        self.mock_batch_metrics.assert_not_called()
+        self.mock_run_metrics.assert_not_called()
+
+        self.assertEqual(
+            list(self.base_path.rglob("*.json")), []
+        )
 
 
 if __name__ == "__main__":

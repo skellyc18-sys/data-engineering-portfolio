@@ -7,7 +7,9 @@ def register_batch(
         source_identifier: str,
         input_checksum: str,
         source_arrived_at: datetime,
-        total_records: int
+        total_records: int,
+        window_start: datetime,
+        window_end: datetime
 ) -> None:
 
     with connection.cursor() as cursor:
@@ -17,15 +19,19 @@ def register_batch(
             source_identifier,
             input_checksum,
             source_arrived_at,
-            total_records
+            total_records,
+            window_start,
+            window_end
             )
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """, (
             batch_id,
             source_identifier,
             input_checksum,
             source_arrived_at,
-            total_records
+            total_records,
+            window_start,
+            window_end
             ))
 
 def register_run(
@@ -198,4 +204,28 @@ def update_watermark(
             last_run_id
         ))
 
+def find_existing_batch(
+    connection: psycopg.Connection,
+    source_identifier: str,
+    window_start: datetime,
+    window_end: datetime,
+    input_checksum: str
+) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT batch_id
+            FROM pipeline_batches
+            WHERE source_identifier = %s
+                AND window_start = %s
+                AND window_end = %s
+                AND input_checksum = %s
+        """, (
+            source_identifier,
+            window_start,
+            window_end,
+            input_checksum
+        ))
+        result = cursor.fetchone()
+
+        return result[0] if result is not None else None
 # __tests__
