@@ -3,11 +3,20 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
+from psycopg.errors import (
+    SerializationFailure,
+    DeadlockDetected,
+    CheckViolation
+)
+import json
 
 from src.ingestion import ingest_mercadopago
-from src.raw_storage import build_raw_path, calculate_checksum
-
+from src.raw_storage import (
+    build_raw_path,
+    calculate_checksum,
+    write_raw_file
+)
 
 class TestIngestion(unittest.TestCase):
 
@@ -70,6 +79,13 @@ class TestIngestion(unittest.TestCase):
             return_value=None
         )
 
+        self.mock_sleep = self.start_mock("time.sleep")
+
+        self.mock_write = self.start_mock(
+            "write_raw_file",
+            wraps=write_raw_file
+        )
+
         self.mock_batch = self.start_mock("register_batch")
         self.mock_run = self.start_mock("register_run")
 
@@ -95,6 +111,44 @@ class TestIngestion(unittest.TestCase):
             batch_id=batch_id,
             extracted_at=extracted_at,
             base_path=self.base_path
+        )
+
+    def assert_metadata_attempts(self, expected_attempts):
+        self.mock_fetch.assert_called_once()
+        self.mock_write.assert_called_once()
+        self.mock_find_batch.assert_called_once()
+
+        self.assertEqual(
+            self.mock_connection.call_count,
+            expected_attempts + 1
+        )
+
+        self.assertEqual(
+            self.mock_batch.call_count,
+            expected_attempts
+        )
+
+        self.assertEqual(
+            self.mock_run.call_count,
+            expected_attempts
+        )
+
+        batch_ids = {
+            c.kwargs["batch_id"]
+            for c in self.mock_batch.call_args_list
+        }
+
+        run_ids = {
+            c.kwargs["run_id"]
+            for c in self.mock_run.call_args_list
+        }
+
+        self.assertEqual(len(batch_ids), 1)
+        self.assertEqual(len(run_ids), 1)
+
+        self.assertEqual(
+            len(list(self.base_path.rglob("*.json"))),
+            1
         )
 
     def test_01_successful_ingestion(self):
@@ -273,6 +327,9 @@ class TestIngestion(unittest.TestCase):
         )
 
         self.assertEqual(len(raw_files), 1)
+        self.assertTrue(
+            raw_files[0].with_suffix(".manifest").exists()
+        )
 
         self.mock_batch.assert_called_once()
         self.mock_run.assert_called_once()
@@ -362,6 +419,114 @@ class TestIngestion(unittest.TestCase):
             list(self.base_path.rglob("*.json")), []
         )
 
+    def test_11_serialization_failure_recovery(self):
+        self.mock_run.side_effect = [
+            SerializationFailure("Transaction conflict"),
+            None
+        ]
+
+        result = ingest_mercadopago(**self.params)
+
+        self.assertEqual(result["status"], "success")
+        self.assert_metadata_attempts(2)
+
+        self.mock_sleep.assert_called_once_with(2)
+        self.mock_run_metrics.assert_called_once()
+
+    def test_12_deadlock_recovery(self):
+        self.mock_run.side_effect = [
+            DeadlockDetected("Deadlock detected"),
+            DeadlockDetected("Deadlock detected"),
+            None
+        ]
+
+        result = ingest_mercadopago(**self.params)
+
+        self.assertEqual(result["status"], "success")
+        self.assert_metadata_attempts(3)
+
+        self.assertEqual(
+            self.mock_sleep.call_args_list,
+            [call(2), call(4)]
+        )
+
+        self.mock_run_metrics.assert_called_once()
+
+    def test_13_metadata_retry_exhaustion(self):
+        self.mock_run.side_effect = DeadlockDetected(
+            "Repeated deadlock"
+        )
+
+        with self.assertRaises(DeadlockDetected):
+            ingest_mercadopago(**self.params)
+
+        self.assert_metadata_attempts(3)
+
+        self.assertEqual(
+            self.mock_sleep.call_args_list,
+            [call(2), call(4)]
+        )
+
+        self.mock_run_metrics.assert_not_called()
+
+    def test_14_permanent_database_error(self):
+        self.mock_run.side_effect = CheckViolation(
+            "Invalid metadata"
+        )
+
+        with self.assertRaises(CheckViolation):
+            ingest_mercadopago(**self.params)
+
+        self.assert_metadata_attempts(1)
+
+        self.mock_sleep.assert_not_called()
+        self.mock_run_metrics.assert_not_called()
+
+    def test_15_manifest_creation(self):
+        result = ingest_mercadopago(**self.params)
+
+        raw_path = Path(result["raw_path"])
+        manifest_path = raw_path.with_suffix(".manifest")
+
+        self.assertTrue(manifest_path.exists())
+
+        manifest = json.loads(
+            manifest_path.read_text(encoding="utf-8")
+        )
+
+        self.assertEqual(manifest["batch_id"], result["batch_id"])
+        self.assertEqual(manifest["run_id"], result["run_id"])
+        self.assertEqual(manifest["attempt_id"], result["attempt_id"])
+        self.assertEqual(manifest["checksum"], result["checksum"])
+        self.assertEqual(manifest["total_records"], 1)
+        self.assertEqual(manifest["merchant_id"], 1)
+        self.assertEqual(manifest["source_id"], 101)
+
+        self.assertEqual(
+            manifest["window_start"],
+            self.params["begin_date"].isoformat()
+        )
+
+        self.assertEqual(
+            manifest["window_end"],
+            self.params["end_date"].isoformat()
+        )
+
+    def test_16_manifest_storage_failure(self):
+        with patch(
+            "src.ingestion.write_manifest",
+            side_effect=OSError("Manifest storage failed")
+        ):
+            with self.assertRaises(OSError):
+                ingest_mercadopago(**self.params)
+
+        self.mock_write.assert_not_called()
+        self.mock_batch.assert_not_called()
+        self.mock_run.assert_not_called()
+
+        self.assertEqual(
+            list(self.base_path.rglob("*.json")), []
+        )
 
 if __name__ == "__main__":
     unittest.main()

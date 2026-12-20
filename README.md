@@ -26,6 +26,10 @@ The project now includes a working ingestion flow from the Mercado Pago Checkout
 - Ingestion coordinator that extracts orders for a supplied date interval, persists raw data, and registers batch/run metadata and financial input totals by currency in one PostgreSQL transaction.
 - Basic ingestion logging, unique attempt identifiers, and early validation of trigger types.
 - 38 passing automated tests across four supporting modules.
+- Transaction-level metadata retries with exponential backoff for selected transient PostgreSQL errors.
+- Sidecar manifests containing extraction metadata and file integrity information.
+- Manual orphan raw file recovery without repeating API extraction or raw storage operations.
+- Recovery validation through checksum verification, record counts, data quality checks, and batch deduplication.
 
 The first successful sandbox ingestion was validated manually on December 13, 2026 (December 14 UTC). The processing and reporting layers are still under development.
 
@@ -156,6 +160,7 @@ data-engineering-portfolio/
 │   ├── test_financial_metadata_manager.py
 │   ├── test_retry_handler.py
 │   └── test_raw_storage.py
+│   └── test_orphan_recovery.py
 ├── sql/
 │   ├── 001_create_metadata_tables.sql
 │   ├── 002_create_progress_tables.sql
@@ -176,7 +181,7 @@ data-engineering-portfolio/
 
 ### Latest Automated Test Results
 
-Local regression run on December 17, 2026:
+Local regression run on December 20, 2026:
 
 | Test Suite | Tests | Result |
 |---|---:|---|
@@ -185,8 +190,9 @@ Local regression run on December 17, 2026:
 | Financial Metadata Manager | 10 | Passed |
 | Raw Storage | 11 | Passed |
 | Data Validator | 10 | Passed |
-| Ingestion | 10 | Passed |
-| **Total** | **65** | **Passed** |
+| Ingestion | 16 | Passed |
+| Orphan Recovery | 13 | Passed |
+| **Total** | **84** | **Passed** |
 
 All 58 automated tests passed successfully in 4.753 seconds, with no regressions detected.
 
@@ -370,6 +376,9 @@ Version v0.2.0 represents the first working local ingestion milestone, not a pro
 - Database-level uniqueness constraints to prevent duplicate batch registration.
 - Early duplicate detection to avoid redundant raw file writes and metadata registration.
 - Idempotency validation through automated tests and real Mercado Pago Sandbox executions.
+- Metadata registration now supports transaction-level retries for selected transient database errors. Raw files are stored alongside sidecar manifests, allowing metadata recovery without repeating the original extraction.
+- The recovery mechanism has been validated through automated tests and controlled failure injection using the Mercado Pago sandbox and PostgreSQL.
+- Recovery currently requires a valid manifest and manual execution. Automated orphan detection, advanced concurrency handling, and recovery from ambiguous database commits remain future improvements.
 
 Through my previous professional experience, I've had the opportunity to support production data pipelines, contribute to process improvements, and troubleshoot issues affecting data processing and delivery. With this project, I want to build on that experience by taking ownership of the architecture, implementation, testing, and eventual orchestration of an end-to-end pipeline.
 

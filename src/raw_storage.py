@@ -102,6 +102,12 @@ def write_raw_file(path: Path, data: bytes) -> None:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
+def write_manifest(raw_path: Path, manifest: dict) -> Path:
+    manifest_path = raw_path.with_suffix(".manifest")
+    serialized = serialize_data(manifest)
+    write_raw_file(path=manifest_path, data=serialized)
+    return manifest_path
+
 if __name__ == "__main__":
 
     path = build_raw_path(
