@@ -19,7 +19,14 @@ from src.raw_storage import (
 )
 from src.raw_storage import build_raw_path, write_raw_file, write_manifest
 from src.database import get_connection
-from src.metadata_manager import register_batch, register_run, find_existing_batch
+from src.metadata_manager import (
+    register_batch,
+    register_run,
+    find_existing_batch,
+    register_ingestion_attempt,
+    update_ingestion_stage,
+    finish_ingestion_attempt
+)
 from src.financial_metadata_manager import register_financial_batch_metrics, register_financial_run_metrics
 from src.data_validator import validate_orders
 
@@ -83,18 +90,33 @@ def ingest_mercadopago(
     trigger_type: str,
     triggered_by: str
 ):
-    attempt_id = uuid4().hex
 
     stage = "INITIALIZATION"
+    attempt_registered = False
+    attempt_id = uuid4().hex
 
     try:
         stage = "INPUT_VALIDATION"
         trigger_type = trigger_type.upper()
-
         if trigger_type not in {"SCHEDULED", "MANUAL", "EVENT"}:
             raise ValueError(f"Invalid trigger_type: {trigger_type}")
+        started_at = datetime.now(timezone.utc)
+        with get_connection() as connection:
+            register_ingestion_attempt(
+                connection=connection,
+                attempt_id=attempt_id,
+                merchant_id=str(merchant_id),
+                source_identifier=str(source_id),
+                window_start=begin_date,
+                window_end=end_date,
+                started_at=started_at,
+                trigger_type=trigger_type,
+                triggered_by=triggered_by
+            )
+        attempt_registered = True
 
         stage = "EXTRACTION"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         token = get_mercadopago_config()
         data = fetch_all_orders(
             access_token=token["access_token"],
@@ -107,11 +129,13 @@ def ingest_mercadopago(
         batch_id = f"batch_{extracted_at.strftime('%Y_%m_%d')}_{uuid4().hex}"
 
         stage = "RAW_PREPARATION"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         data  = sanitize_data(data=data)
         serialized_data = serialize_data(data=data)
         checksum = calculate_checksum(data=serialized_data)
 
         stage = "DUPLICATE_CHECK"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         with get_connection() as connection:
             existing_batch_id = find_existing_batch(
                 connection=connection,
@@ -121,6 +145,16 @@ def ingest_mercadopago(
                 input_checksum=checksum
             )
         if existing_batch_id is not None:
+            finished_at = datetime.now(timezone.utc)
+            with get_connection() as connection:
+                finish_ingestion_attempt(
+                    connection=connection,
+                    attempt_id=attempt_id,
+                    status="DUPLICATE",
+                    stage=stage,
+                    finished_at=finished_at,
+                    batch_id=existing_batch_id
+                )
             metadata_file = {
                 "attempt_id": attempt_id,
                 "batch_id": existing_batch_id,
@@ -139,6 +173,7 @@ def ingest_mercadopago(
             return metadata_file
 
         stage = "CREATE_MANIFEST"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         run_id = uuid4().hex
         manifest = {
             "attempt_id": attempt_id,
@@ -156,16 +191,20 @@ def ingest_mercadopago(
         }
 
         stage = "MANIFEST_STORAGE"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         path = build_raw_path(merchant_id, source_id, batch_id, extracted_at)
         write_manifest(raw_path=path, manifest=manifest)
 
         stage = "RAW_STORAGE"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         write_raw_file(path=path, data=serialized_data)
 
         stage = "DATA_VALIDATION"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         validate_orders(data)
 
         stage = "FINANCIAL_METRICS"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         currency_totals= {}
         for order in data:
             total_amount = Decimal(order["total_amount"])
@@ -173,6 +212,7 @@ def ingest_mercadopago(
             currency_totals[currency] = currency_totals.get(currency, Decimal(0)) + total_amount
 
         stage = "METADATA_REGISTRATION"
+        track_ingestion_stage(attempt_id=attempt_id, stage=stage)
         max_attempts = 3
         for attempt in range(1, max_attempts + 1):
             try:
@@ -190,6 +230,16 @@ def ingest_mercadopago(
                         currency_totals=currency_totals,
                         trigger_type=trigger_type,
                         triggered_by=triggered_by
+                    )
+                    finished_at = datetime.now(timezone.utc)
+                    finish_ingestion_attempt(
+                        connection=connection,
+                        attempt_id=attempt_id,
+                        status="SUCCESS",
+                        stage="COMPLETED",
+                        finished_at=finished_at,
+                        batch_id=batch_id,
+                        run_id=run_id
                     )
                 break
             except (SerializationFailure, DeadlockDetected) as err:
@@ -227,6 +277,7 @@ def ingest_mercadopago(
         return ingest_file
 
     except Exception as exc:
+        error_type = type(exc).__name__
         logger.error(
             "Ingestion failed: attempt_id=%s, merchant_id=%s, "
             "source_id=%s, stage=%s, error_type=%s",
@@ -234,8 +285,27 @@ def ingest_mercadopago(
             merchant_id,
             source_id,
             stage,
-            type(exc).__name__
+            error_type
         )
+        if attempt_registered:
+            finished_at = datetime.now(timezone.utc)
+            try:
+                with get_connection() as connection:
+                    finish_ingestion_attempt(
+                        connection=connection,
+                        attempt_id=attempt_id,
+                        status="FAILED",
+                        stage=stage,
+                        finished_at=finished_at,
+                        error_type=error_type
+                    )
+            except Exception as metadata_exc:
+                logger.error(
+                    "Failed to finalize ingestion attempt: "
+                    "attempt_id=%s, error_type=%s, "
+                    "registration_error=%s",
+                    attempt_id, error_type, type(metadata_exc).__name__
+                )
         raise
 
 def recover_orphan_batch(raw_path: Path) -> dict:
@@ -346,6 +416,14 @@ def recover_orphan_batch(raw_path: Path) -> dict:
         "raw_path": str(raw_path),
         "status": "recovered"
     }
+
+def track_ingestion_stage(attempt_id: str, stage: str) -> None:
+    with get_connection() as connection:
+        update_ingestion_stage(
+            connection=connection,
+            attempt_id=attempt_id,
+            stage=stage
+        )
 
 if __name__ == "__main__":
 

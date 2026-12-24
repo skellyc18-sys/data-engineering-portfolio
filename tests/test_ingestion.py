@@ -79,6 +79,12 @@ class TestIngestion(unittest.TestCase):
             return_value=None
         )
 
+        self.mock_register_attempt = self.start_mock("register_ingestion_attempt")
+
+        self.mock_update_stage = self.start_mock("update_ingestion_stage")
+
+        self.mock_finish_attempt = self.start_mock("finish_ingestion_attempt")
+
         self.mock_sleep = self.start_mock("time.sleep")
 
         self.mock_write = self.start_mock(
@@ -113,15 +119,45 @@ class TestIngestion(unittest.TestCase):
             base_path=self.base_path
         )
 
+    def assert_attempt_finished(self, status, stage, error_type=None):
+        self.mock_register_attempt.assert_called_once()
+        self.mock_finish_attempt.assert_called_once()
+
+        finish_args = self.mock_finish_attempt.call_args.kwargs
+
+        self.assertEqual(finish_args["status"], status)
+        self.assertEqual(finish_args["stage"], stage)
+        self.assertEqual(finish_args.get("error_type"), error_type)
+
+        if status == "FAILED":
+            self.assertIsNone(finish_args.get("batch_id"))
+            self.assertIsNone(finish_args.get("run_id"))
+
     def assert_metadata_attempts(self, expected_attempts):
         self.mock_fetch.assert_called_once()
         self.mock_write.assert_called_once()
         self.mock_find_batch.assert_called_once()
 
-        self.assertEqual(
-            self.mock_connection.call_count,
-            expected_attempts + 1
-        )
+        self.mock_register_attempt.assert_called_once()
+
+        expected_stages = [
+            "EXTRACTION",
+            "RAW_PREPARATION",
+            "DUPLICATE_CHECK",
+            "CREATE_MANIFEST",
+            "MANIFEST_STORAGE",
+            "RAW_STORAGE",
+            "DATA_VALIDATION",
+            "FINANCIAL_METRICS",
+            "METADATA_REGISTRATION"
+        ]
+
+        actual_stages = [
+            c.kwargs["stage"]
+            for c in self.mock_update_stage.call_args_list
+        ]
+
+        self.assertEqual(actual_stages, expected_stages)
 
         self.assertEqual(
             self.mock_batch.call_count,
@@ -287,7 +323,20 @@ class TestIngestion(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ingest_mercadopago(**self.params)
 
-        self.mock_connection.assert_not_called()
+        self.mock_register_attempt.assert_called_once()
+
+        self.mock_update_stage.assert_called_once()
+        self.assertEqual(
+            self.mock_update_stage.call_args.kwargs["stage"],
+            "EXTRACTION"
+        )
+
+        self.mock_finish_attempt.assert_called_once()
+        outputs = self.mock_finish_attempt.call_args.kwargs
+
+        self.assertEqual(outputs["status"],"FAILED")
+        self.assertEqual(outputs["error_type"],"RuntimeError")
+
         self.mock_find_batch.assert_not_called()
 
         self.assertEqual(
@@ -302,7 +351,12 @@ class TestIngestion(unittest.TestCase):
             with self.assertRaises(OSError):
                 ingest_mercadopago(**self.params)
 
-        self.mock_connection.assert_called_once()
+        self.assert_attempt_finished(
+            status="FAILED",
+            stage="RAW_STORAGE",
+            error_type="OSError"
+        )
+
         self.mock_find_batch.assert_called_once()
 
         self.mock_batch.assert_not_called()
@@ -335,12 +389,19 @@ class TestIngestion(unittest.TestCase):
         self.mock_run.assert_called_once()
         self.mock_run_metrics.assert_not_called()
 
-        exit_args = (
-            self.mock_connection.return_value
-            .__exit__.call_args.args
+        self.assert_attempt_finished(
+            status="FAILED",
+            stage="METADATA_REGISTRATION",
+            error_type="RuntimeError"
         )
 
-        self.assertIs(exit_args[0], RuntimeError)
+        exit_calls = (
+            self.mock_connection.return_value
+            .__exit__.call_args_list
+        )
+
+        self.assertIs(exit_calls[-2].args[0], RuntimeError)
+        self.assertIsNone(exit_calls[-1].args[0])
 
     def test_08_data_validation_failure(self):
         self.mock_fetch.return_value = [
@@ -354,7 +415,11 @@ class TestIngestion(unittest.TestCase):
         with self.assertRaises(ValueError):
             ingest_mercadopago(**self.params)
 
-        self.mock_connection.assert_called_once()
+        self.assert_attempt_finished(
+            status="FAILED",
+            stage="DATA_VALIDATION",
+            error_type="ValueError"
+        )
         self.mock_find_batch.assert_called_once()
 
         self.mock_batch.assert_not_called()
@@ -408,7 +473,15 @@ class TestIngestion(unittest.TestCase):
             input_checksum=result["checksum"]
         )
 
-        self.mock_connection.assert_called_once()
+        self.assert_attempt_finished(
+            status="DUPLICATE",
+            stage="DUPLICATE_CHECK"
+        )
+
+        finish_args = self.mock_finish_attempt.call_args.kwargs
+
+        self.assertEqual(finish_args["batch_id"], existing_batch_id)
+        self.assertIsNone(finish_args.get("run_id"))
 
         self.mock_batch.assert_not_called()
         self.mock_run.assert_not_called()
@@ -433,6 +506,11 @@ class TestIngestion(unittest.TestCase):
         self.mock_sleep.assert_called_once_with(2)
         self.mock_run_metrics.assert_called_once()
 
+        self.assert_attempt_finished(
+            status="SUCCESS",
+            stage="COMPLETED"
+        )
+
     def test_12_deadlock_recovery(self):
         self.mock_run.side_effect = [
             DeadlockDetected("Deadlock detected"),
@@ -452,6 +530,11 @@ class TestIngestion(unittest.TestCase):
 
         self.mock_run_metrics.assert_called_once()
 
+        self.assert_attempt_finished(
+            status="SUCCESS",
+            stage="COMPLETED"
+        )
+
     def test_13_metadata_retry_exhaustion(self):
         self.mock_run.side_effect = DeadlockDetected(
             "Repeated deadlock"
@@ -469,6 +552,12 @@ class TestIngestion(unittest.TestCase):
 
         self.mock_run_metrics.assert_not_called()
 
+        self.assert_attempt_finished(
+            status="FAILED",
+            stage="METADATA_REGISTRATION",
+            error_type="DeadlockDetected"
+        )
+
     def test_14_permanent_database_error(self):
         self.mock_run.side_effect = CheckViolation(
             "Invalid metadata"
@@ -481,6 +570,12 @@ class TestIngestion(unittest.TestCase):
 
         self.mock_sleep.assert_not_called()
         self.mock_run_metrics.assert_not_called()
+
+        self.assert_attempt_finished(
+            status="FAILED",
+            stage="METADATA_REGISTRATION",
+            error_type="CheckViolation"
+        )
 
     def test_15_manifest_creation(self):
         result = ingest_mercadopago(**self.params)

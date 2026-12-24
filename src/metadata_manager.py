@@ -228,4 +228,109 @@ def find_existing_batch(
         result = cursor.fetchone()
 
         return result[0] if result is not None else None
+
+def register_ingestion_attempt(
+    connection: psycopg.Connection,
+    attempt_id: str,
+    merchant_id: str,
+    source_identifier: str,
+    window_start: datetime,
+    window_end: datetime,
+    started_at: datetime,
+    trigger_type: str,
+    triggered_by: str
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO ingestion_attempts (
+            attempt_id,
+            merchant_id,
+            source_identifier,
+            window_start,
+            window_end,
+            stage,
+            started_at,
+            trigger_type,
+            triggered_by
+            )
+            VALUES (%s, %s, %s, %s, %s, 'INITIALIZATION', %s, %s, %s)
+        """, (
+            attempt_id,
+            merchant_id,
+            source_identifier,
+            window_start,
+            window_end,
+            started_at,
+            trigger_type,
+            triggered_by
+        ))
+
+def update_ingestion_stage(
+    connection: psycopg.Connection,
+    attempt_id: str,
+    stage: str
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE ingestion_attempts
+            SET stage = %s
+            WHERE attempt_id = %s
+                AND status = 'RUNNING'
+        """, (
+            stage,
+            attempt_id
+        ))
+
+def finish_ingestion_attempt(
+    connection: psycopg.Connection,
+    attempt_id: str,
+    status: str,
+    stage: str,
+    finished_at: datetime,
+    batch_id: str | None = None,
+    run_id: str | None = None,
+    error_type: str | None = None
+) -> None:
+    if status not in ("SUCCESS", "FAILED", "DUPLICATE"):
+        raise ValueError(f"Invalid status value: {status}")
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE ingestion_attempts
+            SET
+                status = %s,
+                stage = %s,
+                finished_at = %s,
+                batch_id = %s,
+                run_id = %s,
+                error_type = %s
+            WHERE attempt_id = %s
+                AND status = 'RUNNING'
+        """, (
+            status,
+            stage,
+            finished_at,
+            batch_id,
+            run_id,
+            error_type,
+            attempt_id
+        ))
+
+def find_run_for_batch(
+    connection: psycopg.Connection,
+    batch_id: str
+) -> str | None:
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT run_id
+            FROM pipeline_runs
+            WHERE batch_id=%s
+            ORDER BY created_at, run_id
+            LIMIT 1
+        """, (batch_id,))
+
+        result = cursor.fetchone()
+
+        return result[0] if result is not None else None
+
 # __tests__

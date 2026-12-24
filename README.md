@@ -130,6 +130,7 @@ Operational and financial metadata are separated so that the core execution trac
 | `pipeline_watermarks` | Incremental processing progress by source. |
 | `financial_batch_metrics` | Batch-level input and output monetary totals and fees by currency. |
 | `financial_run_metrics` | Run-level input and output monetary totals and fees by currency. |
+| `ingestion_attempts` | Tracks individual ingestion attempts, extraction windows, execution stages, final statuses, errors, and associated batch and run identifiers. |
 
 The initial canonical schema also defines `merchants`, `data_sources`, `orders`, and `payments`. Loading these business tables is pending.
 
@@ -155,6 +156,7 @@ data-engineering-portfolio/
 │   ├── mercadopago_adapter.py
 │   ├── raw_storage.py
 │   └── ingestion.py
+│   └── daily_ingestion.py
 ├── tests/
 │   ├── test_metadata_manager.py
 │   ├── test_financial_metadata_manager.py
@@ -166,6 +168,8 @@ data-engineering-portfolio/
 │   ├── 002_create_progress_tables.sql
 │   ├── 003_create_canonical_tables.sql
 │   └── 004_refactor_metadata.sql
+│   └── 005_add_batch_extraction_window.sql
+│   └── 006_create_ingestion_attempts.sql
 ├── tools/
 │   └── mercadopago/
 │       └── token_generator.html
@@ -181,18 +185,21 @@ data-engineering-portfolio/
 
 ### Latest Automated Test Results
 
-Local regression run on December 20, 2026:
+Local regression run on December 23, 2026 (Mexico local time):
 
 | Test Suite | Tests | Result |
 |---|---:|---|
-| Retry Handler | 11 | Passed |
 | Metadata Manager | 13 | Passed |
 | Financial Metadata Manager | 10 | Passed |
+| Retry Handler | 11 | Passed |
 | Raw Storage | 11 | Passed |
 | Data Validator | 10 | Passed |
 | Ingestion | 16 | Passed |
 | Orphan Recovery | 13 | Passed |
-| **Total** | **84** | **Passed** |
+| Ingestion Attempts | 8 | Passed |
+| Daily Ingestion | 9 | Passed |
+| Mercado Pago Adapter | 15 | Passed |
+| **Total** | **116** | **Passed** |
 
 All 58 automated tests passed successfully in 4.753 seconds, with no regressions detected.
 
@@ -270,7 +277,8 @@ for script in sql/001_create_metadata_tables.sql \
               sql/002_create_progress_tables.sql \
               sql/003_create_canonical_tables.sql \
               sql/004_refactor_metadata.sql \
-              sql/005_add_batch_extraction_window.sql; do
+              sql/005_add_batch_extraction_window.sql \
+              sql/006_create_ingestion_attempts.sql; do
     docker compose exec -T postgres psql \
         -U portfolio_user -d portfolio_db \
         -v ON_ERROR_STOP=1 --single-transaction \
@@ -323,16 +331,20 @@ The database remains available in its Docker persistent volume.
 
 ### Phase 2 — Data Ingestion
 
-- [x] Define initial transactional source (Mercado Pago sandbox).
-- [x] Implement API extraction adapter and pagination logic.
-- [x] Implement local raw storage and checksum calculation.
-- [x] Implement initial sensitive-field filtering.
+### Phase 2 — Data Ingestion
+
+- [x] Define transactional data sources.
+- [x] Implement Mercado Pago API extraction.
+- [x] Implement authentication and pagination.
+- [x] Implement partitioned raw storage.
+- [x] Implement data validation and sensitive field sanitization.
 - [x] Generate operational and financial ingestion metadata.
-- [x] Validate first manual end-to-end ingestion and supporting regression suite.
-- [x] Add dedicated adapter and ingestion coordinator tests, including pagination and date-boundary cases.
-- [x] Complete validation, sensitive-field review, and source completeness checks.
-- [ ] Implement metadata retries, orphan-file recovery and deduplication.
-- [ ] Integrate incremental ingestion with watermarks.
+- [x] Implement batch deduplication and ingestion idempotency.
+- [x] Implement metadata transaction retries.
+- [x] Implement raw file manifests and orphan batch recovery.
+- [x] Implement ingestion attempt tracking and secure logging.
+- [x] Implement daily extraction windows and watermark management.
+- [x] Complete automated and functional sandbox testing.
 
 ### Phase 3 — Data Processing
 
@@ -361,24 +373,27 @@ Additional data sources, file-based extraction, transaction lifecycle reporting 
 
 ## Current Status and Limitations
 
-Version v0.2.0 represents the first working local ingestion milestone, not a production-ready pipeline or a completed Activity Report.
+Version v0.3.0 completes the local data ingestion layer.
 
-- Validation has used sandbox data with one retrieved order; production behavior and multi-page extraction remain unverified.
-- The current extraction uses creation-date filtering; capture of later updates to older orders and exact interval-boundary behavior require further validation.
-- Sensitive-field filtering is provisional and not a complete privacy or security policy. Raw files and credentials are excluded from Git.
-- Atomic file publication assumes a single writer; concurrent overwrite protection and crash recovery require further work.
-- Metadata retries, automatic orphan recovery, durable attempt tracking and cross-extraction idempotency are pending.
-- Raw storage paths are relative to the repository working directory.
-- Checkpoints and watermarks have been tested independently but are not yet integrated into the ingestion/processing flow.
-- Processing, reporting, scheduling, CI and cloud deployment are not yet implemented.
-- Extraction window tracking for incoming batches.
-- Checksum-based batch deduplication using source identifiers and extraction windows.
-- Database-level uniqueness constraints to prevent duplicate batch registration.
-- Early duplicate detection to avoid redundant raw file writes and metadata registration.
-- Idempotency validation through automated tests and real Mercado Pago Sandbox executions.
-- Metadata registration now supports transaction-level retries for selected transient database errors. Raw files are stored alongside sidecar manifests, allowing metadata recovery without repeating the original extraction.
-- The recovery mechanism has been validated through automated tests and controlled failure injection using the Mercado Pago sandbox and PostgreSQL.
-- Recovery currently requires a valid manifest and manual execution. Automated orphan detection, advanced concurrency handling, and recovery from ambiguous database commits remain future improvements.
+The pipeline is capable of extracting transactional data from the
+Mercado Pago Orders API, storing sanitized raw data, registering
+operational and financial metadata, detecting duplicate extractions,
+and tracking ingestion attempts.
+
+Daily ingestion uses UTC-based extraction windows with an inclusive
+start and exclusive end boundary.
+
+Watermarks track the latest successfully reached extraction window.
+They do not guarantee historical completeness, since failed windows
+will be handled independently through future recovery workflows.
+
+The current implementation supports manual orphan batch recovery,
+but scheduled execution, automated recovery pipelines, SLA-based
+monitoring, and alerting remain planned for the orchestration phase.
+
+The next development phase focuses on data transformations,
+distributed processing, analytical storage, and the generation
+of the Activity Report.
 
 Through my previous professional experience, I've had the opportunity to support production data pipelines, contribute to process improvements, and troubleshoot issues affecting data processing and delivery. With this project, I want to build on that experience by taking ownership of the architecture, implementation, testing, and eventual orchestration of an end-to-end pipeline.
 

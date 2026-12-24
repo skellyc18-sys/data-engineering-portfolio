@@ -57,9 +57,9 @@ def fetch_orders_page(
     begin_utc = format_utc_datetime(begin_date)
     end_utc = format_utc_datetime(end_date)
 
-    if begin_date > end_date:
+    if begin_date >= end_date:
         raise ValueError(
-            "begin_date cannot be greater than end_date"
+            "begin_date must be earlier than end_date"
         )
 
     if end_date - begin_date > timedelta(days=30):
@@ -126,7 +126,21 @@ def fetch_all_orders(
 
         total_pages = int(paging["total_pages"])
 
-        all_orders.extend(orders)
+        for order in orders:
+            try:
+                created_at = datetime.fromisoformat(order["created_date"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("Invalid order creation date") from None
+
+            if created_at.tzinfo is None or created_at.utcoffset() is None:
+                raise ValueError("Order creation date must contain timezone information")
+
+            if (
+                begin_date.astimezone(timezone.utc)
+                <= created_at.astimezone(timezone.utc)
+                < end_date.astimezone(timezone.utc)
+            ):
+                all_orders.append(order)
 
         if page >= total_pages:
             break
