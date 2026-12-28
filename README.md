@@ -30,6 +30,11 @@ The project now includes a working ingestion flow from the Mercado Pago Checkout
 - Sidecar manifests containing extraction metadata and file integrity information.
 - Manual orphan raw file recovery without repeating API extraction or raw storage operations.
 - Recovery validation through checksum verification, record counts, data quality checks, and batch deduplication.
+- Local Apache Spark environment using PySpark.
+- Explicit schemas for Mercado Pago orders and nested payment structures.
+- Schema-consistent JSON reading, including empty extraction files.
+- Fail-fast handling of malformed JSON records.
+- Automated tests for raw data reading and schema consistency.
 
 The first successful sandbox ingestion was validated manually on December 13, 2026 (December 14 UTC). The processing and reporting layers are still under development.
 
@@ -98,7 +103,8 @@ If database registration fails, the raw file is retained. PostgreSQL rolls back 
 | unittest | Unit and database integration tests | Implemented |
 | Git / GitHub | Version control and documentation | Implemented |
 | Pandas | Data manipulation and validation | Pending |
-| PySpark | Distributed processing | Pending |
+| PySpark 4.1.4 | Distributed data processing and schema enforcement | Implemented — raw data reading |
+| OpenJDK 17 | Java runtime for Apache Spark | Implemented |
 | Apache Parquet | Columnar storage | Pending |
 | DuckDB | Local analytical queries | Pending |
 | Apache Airflow | Scheduling and orchestration | Pending |
@@ -157,12 +163,15 @@ data-engineering-portfolio/
 │   ├── raw_storage.py
 │   └── ingestion.py
 │   └── daily_ingestion.py
+│   └── mercadopago_schema.py
+│   └── raw_reader.py
 ├── tests/
 │   ├── test_metadata_manager.py
 │   ├── test_financial_metadata_manager.py
 │   ├── test_retry_handler.py
 │   └── test_raw_storage.py
 │   └── test_orphan_recovery.py
+│   └── test_raw_reader.py
 ├── sql/
 │   ├── 001_create_metadata_tables.sql
 │   ├── 002_create_progress_tables.sql
@@ -199,9 +208,8 @@ Local regression run on December 23, 2026 (Mexico local time):
 | Ingestion Attempts | 8 | Passed |
 | Daily Ingestion | 9 | Passed |
 | Mercado Pago Adapter | 15 | Passed |
-| **Total** | **116** | **Passed** |
-
-All 58 automated tests passed successfully in 4.753 seconds, with no regressions detected.
+| Raw Reader | 5 | Passed |
+| **Total** | **121** | **Passed** |
 
 The latest additions cover ingestion coordination, data validation, financial metrics across multiple currencies, sensitive data sanitization, and secure logging. They also verify the expected behavior when failures occur during extraction, raw storage, data validation, and metadata registration.
 
@@ -241,6 +249,7 @@ The development environment uses Ubuntu through WSL2, Python 3.14, Docker Engine
 - Python 3.14
 - Docker Engine or Docker Desktop with Docker Compose
 - Git and a Bash-compatible terminal
+- Java 17 (OpenJDK), required for local Spark execution.
 
 ### 1. Environment configuration
 
@@ -248,6 +257,7 @@ From the repository root:
 
 ```bash
 cp .env.example .env
+java --version
 ```
 
 Configure database credentials in `.env` before starting PostgreSQL. For sandbox ingestion, also configure `MERCADOPAGO_TEST_ACCESS_TOKEN` using your own test credentials. The sandbox token-generation utility additionally uses a test public key. Do not use production credentials or commit secrets.
@@ -324,61 +334,94 @@ The database remains available in its Docker persistent volume.
 
 ### Phase 1 — Project Foundations
 
-- [x] Local development environment, Docker and PostgreSQL.
-- [x] Metadata/control tables and database connectivity.
-- [x] Retry handler and metadata management modules.
-- [x] Initial automated tests and documentation.
+- [x] Define the initial pipeline architecture and MVP product scope.
+- [x] Establish the local development environment using Python,
+      Docker and PostgreSQL.
+- [x] Design operational and financial metadata tables.
+- [x] Implement database connectivity and metadata management modules.
+- [x] Implement reusable HTTP retry mechanisms with exponential
+      backoff and jitter.
+- [x] Establish automated testing and project documentation.
 
 ### Phase 2 — Data Ingestion
 
-### Phase 2 — Data Ingestion
-
-- [x] Define transactional data sources.
-- [x] Implement Mercado Pago API extraction.
-- [x] Implement authentication and pagination.
-- [x] Implement partitioned raw storage.
-- [x] Implement data validation and sensitive field sanitization.
-- [x] Generate operational and financial ingestion metadata.
-- [x] Implement batch deduplication and ingestion idempotency.
-- [x] Implement metadata transaction retries.
+- [x] Perform Mercado Pago API discovery and sandbox validation.
+- [x] Implement authenticated, paginated API extraction.
+- [x] Implement partitioned raw storage and overwrite protection.
+- [x] Implement source data validation and sensitive field sanitization.
+- [x] Generate operational and currency-level financial metadata.
+- [x] Implement checksum-based batch deduplication and ingestion
+      idempotency.
+- [x] Implement transactional metadata registration and database
+      retry mechanisms.
 - [x] Implement raw file manifests and orphan batch recovery.
-- [x] Implement ingestion attempt tracking and secure logging.
-- [x] Implement daily extraction windows and watermark management.
-- [x] Complete automated and functional sandbox testing.
+- [x] Implement ingestion attempt tracking, stage tracking and
+      secure logging.
+- [x] Implement UTC-based daily extraction windows and
+      watermark management.
+- [x] Complete automated testing and functional sandbox validation.
 
 ### Phase 3 — Data Processing
 
-- [ ] Data validation, cleaning and canonical transformations.
-- [ ] Load canonical business tables.
-- [ ] Checkpoint-based processing and recovery.
-- [ ] Explore PySpark and Parquet for processing and storage.
-- [ ] Implement local analytical queries and the daily Activity Report.
-- [ ] Validate end-to-end idempotency and financial consistency.
+- [x] Establish a local Apache Spark environment using PySpark.
+- [x] Explore nested transactional JSON structures.
+- [x] Define explicit schemas for Mercado Pago orders and payments.
+- [x] Implement structured raw JSON reading, empty extraction
+      handling and fail-fast parsing.
+- [x] Implement automated tests for the raw reading layer.
+- [ ] Flatten nested transactional structures into separate
+      order-level and payment-level datasets.
+- [ ] Implement canonical data models and standardized data types.
+- [ ] Implement data quality rules and monetary precision controls.
+- [ ] Implement partitioned analytical storage using Parquet.
+- [ ] Implement checkpoint-based processing and recovery.
+- [ ] Implement processing metadata and financial control totals.
+- [ ] Implement local analytical queries using DuckDB.
+- [ ] Generate the daily Activity Report.
+- [ ] Validate processing idempotency, data lineage and
+      financial consistency.
 
 ### Phase 4 — Orchestration and Monitoring
 
-- [ ] Implement scheduling and dependencies with Apache Airflow.
-- [ ] Extend logging, monitoring, retry and recovery mechanisms.
+- [ ] Implement daily ingestion, processing and reporting workflows
+      using Apache Airflow.
+- [ ] Define workflow dependencies, scheduling and retry policies.
+- [ ] Implement independent ingestion and reporting recovery workflows.
+- [ ] Implement failure detection, operational monitoring and alerting.
+- [ ] Define configurable SLA-based execution and recovery policies.
 - [ ] Implement continuous integration using GitHub Actions.
-- [ ] Complete end-to-end pipeline testing and local MVP release.
+- [ ] Complete end-to-end pipeline validation.
+- [ ] Release the first local MVP: Daily Activity Report.
 
-### Phase 5 — Cloud Architecture (Post-MVP)
+### Phase 5 — Cloud Architecture and Platform Evolution (Post-MVP)
 
-- [ ] Adapt storage to Amazon S3.
+- [ ] Adapt local storage to Amazon S3.
+- [ ] Explore Databricks as a distributed data processing platform.
+- [ ] Explore Delta Lake and medallion architecture patterns.
+- [ ] Adapt analytical datasets and queries to Amazon Athena.
 - [ ] Explore AWS Glue and Glue Data Catalog.
-- [ ] Adapt analytical queries to Amazon Athena.
-- [ ] Define IAM permissions and explore CloudWatch.
+- [ ] Define IAM permissions and cloud security controls.
+- [ ] Explore CloudWatch for operational monitoring and alerting.
+- [ ] Evaluate cloud deployment costs and scalability.
 
-Additional data sources, file-based extraction, transaction lifecycle reporting and financial reconciliation are subsequent enhancements.
+### Future Product Enhancements (Post-MVP)
+
+- [ ] Integrate additional transactional data providers.
+- [ ] Implement file-based ingestion alongside API extraction.
+- [ ] Develop transaction lifecycle reporting.
+- [ ] Develop financial reconciliation capabilities.
+- [ ] Explore business intelligence and analytical dashboards.
 
 ## Current Status and Limitations
 
-Version v0.3.0 completes the local data ingestion layer.
+Version v0.3.0 established the complete local data ingestion layer.
+The project is currently progressing through Phase 3 — Data Processing,
+with 121 automated tests successfully validated.
 
 The pipeline is capable of extracting transactional data from the
 Mercado Pago Orders API, storing sanitized raw data, registering
 operational and financial metadata, detecting duplicate extractions,
-and tracking ingestion attempts.
+and tracking ingestion attempts throughout their execution lifecycle.
 
 Daily ingestion uses UTC-based extraction windows with an inclusive
 start and exclusive end boundary.
@@ -387,14 +430,35 @@ Watermarks track the latest successfully reached extraction window.
 They do not guarantee historical completeness, since failed windows
 will be handled independently through future recovery workflows.
 
-The current implementation supports manual orphan batch recovery,
-but scheduled execution, automated recovery pipelines, SLA-based
+The current implementation supports transactional metadata retries
+and manual orphan batch recovery through raw file manifests.
+Scheduled execution, automated recovery pipelines, SLA-based
 monitoring, and alerting remain planned for the orchestration phase.
 
-The next development phase focuses on data transformations,
-distributed processing, analytical storage, and the generation
-of the Activity Report.
+The data processing layer now includes a local PySpark environment,
+explicit schemas for Mercado Pago orders and nested payment structures,
+and a reusable raw JSON reader.
 
-Through my previous professional experience, I've had the opportunity to support production data pipelines, contribute to process improvements, and troubleshoot issues affecting data processing and delivery. With this project, I want to build on that experience by taking ownership of the architecture, implementation, testing, and eventual orchestration of an end-to-end pipeline.
+The reader preserves schema consistency across populated and empty
+extractions and uses fail-fast parsing to prevent malformed JSON
+records from being silently accepted.
 
-I'll continue updating this repository as I implement and test each remaining component.
+Canonical transformations, monetary precision controls, processed
+data storage, and analytical queries are still under development.
+The daily Activity Report remains the primary deliverable of the
+first local MVP.
+
+The project currently operates in a local development environment
+using Mercado Pago sandbox data. Production-scale performance,
+cloud deployment, automated orchestration, and operational SLA
+compliance have not yet been validated.
+
+Through my previous professional experience, I've had the opportunity
+to support production data pipelines, contribute to process improvements,
+and troubleshoot issues affecting data processing and delivery.
+With this project, I want to build on that experience by taking
+ownership of the architecture, implementation, testing, and eventual
+orchestration of an end-to-end pipeline.
+
+I'll continue updating this repository as I implement and test
+each remaining component.
