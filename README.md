@@ -35,6 +35,14 @@ The project now includes a working ingestion flow from the Mercado Pago Checkout
 - Schema-consistent JSON reading, including empty extraction files.
 - Fail-fast handling of malformed JSON records.
 - Automated tests for raw data reading and schema consistency.
+- Flattening of nested Mercado Pago order and payment structures
+  into independent DataFrames.
+- Source-specific transformations preserving order-level and
+  payment-level granularity.
+- Batch metadata enrichment for data lineage and traceability.
+- Handling of empty payment arrays and null payment elements.
+- Automated testing of transformations, cardinality and schema
+  consistency.
 
 The first successful sandbox ingestion was validated manually on December 13, 2026 (December 14 UTC). The processing and reporting layers are still under development.
 
@@ -165,6 +173,7 @@ data-engineering-portfolio/
 │   └── daily_ingestion.py
 │   └── mercadopago_schema.py
 │   └── raw_reader.py
+│   └── mercadopago_transformations.py
 ├── tests/
 │   ├── test_metadata_manager.py
 │   ├── test_financial_metadata_manager.py
@@ -172,6 +181,7 @@ data-engineering-portfolio/
 │   └── test_raw_storage.py
 │   └── test_orphan_recovery.py
 │   └── test_raw_reader.py
+│   └── test_mercadopago_transformations.py
 ├── sql/
 │   ├── 001_create_metadata_tables.sql
 │   ├── 002_create_progress_tables.sql
@@ -209,7 +219,8 @@ Local regression run on December 23, 2026 (Mexico local time):
 | Daily Ingestion | 9 | Passed |
 | Mercado Pago Adapter | 15 | Passed |
 | Raw Reader | 5 | Passed |
-| **Total** | **121** | **Passed** |
+| Mercado Pago Transformations | 8 | Passed |
+| **Total** | **129** | **Passed** |
 
 The latest additions cover ingestion coordination, data validation, financial metrics across multiple currencies, sensitive data sanitization, and secure logging. They also verify the expected behavior when failures occur during extraction, raw storage, data validation, and metadata registration.
 
@@ -369,8 +380,12 @@ The database remains available in its Docker persistent volume.
 - [x] Implement structured raw JSON reading, empty extraction
       handling and fail-fast parsing.
 - [x] Implement automated tests for the raw reading layer.
-- [ ] Flatten nested transactional structures into separate
+- [x] Flatten nested transactional structures into separate
       order-level and payment-level datasets.
+- [x] Implement reusable source-specific transformations and
+      batch metadata enrichment.
+- [x] Validate transformation cardinality, schema consistency
+      and empty or null payment handling.
 - [ ] Implement canonical data models and standardized data types.
 - [ ] Implement data quality rules and monetary precision controls.
 - [ ] Implement partitioned analytical storage using Parquet.
@@ -443,10 +458,16 @@ The reader preserves schema consistency across populated and empty
 extractions and uses fail-fast parsing to prevent malformed JSON
 records from being silently accepted.
 
-Canonical transformations, monetary precision controls, processed
-data storage, and analytical queries are still under development.
-The daily Activity Report remains the primary deliverable of the
-first local MVP.
+The processing layer now includes reusable PySpark transformations
+that flatten nested order and payment structures into independent
+datasets while preserving their respective granularity.
+
+Both datasets are enriched with merchant, source and batch
+identifiers to support data lineage and traceability.
+
+Canonical data type conversion, business-level data quality
+rules, deduplication across batches and analytical storage
+remain under development.
 
 The project currently operates in a local development environment
 using Mercado Pago sandbox data. Production-scale performance,
